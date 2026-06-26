@@ -1,0 +1,81 @@
+package io.github.howtis.nestedmultipart;
+
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class PathTrackerTest {
+
+    @Test
+    void shouldReturnEmptyDotPathWhenNoSegments() {
+        PathTracker tracker = new PathTracker();
+        assertThat(tracker.toDotPath()).isEmpty();
+        assertThat(tracker.isEmpty()).isTrue();
+    }
+
+    @Test
+    void shouldBuildDotPathWithSingleSegment() {
+        PathTracker tracker = new PathTracker();
+        tracker.push("form");
+        assertThat(tracker.toDotPath()).isEqualTo("form");
+        assertThat(tracker.isEmpty()).isFalse();
+    }
+
+    @Test
+    void shouldBuildDotPathWithMultipleSegments() {
+        PathTracker tracker = new PathTracker();
+        tracker.push("user");
+        tracker.push("profile");
+        tracker.push("avatar");
+        assertThat(tracker.toDotPath()).isEqualTo("user.profile.avatar");
+    }
+
+    @Test
+    void shouldRestorePathAfterPop() {
+        PathTracker tracker = new PathTracker();
+        tracker.push("a");
+        tracker.push("b");
+        tracker.push("c");
+        assertThat(tracker.toDotPath()).isEqualTo("a.b.c");
+
+        tracker.pop();
+        assertThat(tracker.toDotPath()).isEqualTo("a.b");
+
+        tracker.pop();
+        assertThat(tracker.toDotPath()).isEqualTo("a");
+
+        tracker.pop();
+        assertThat(tracker.toDotPath()).isEmpty();
+        assertThat(tracker.isEmpty()).isTrue();
+    }
+
+    @Test
+    void shouldSimulateDfsTraversal() {
+        PathTracker tracker = new PathTracker();
+
+        // Enter "form"
+        tracker.push("form");
+        assertThat(tracker.toDotPath()).isEqualTo("form");
+        // Enter "attachment"
+        tracker.push("attachment");
+        assertThat(tracker.toDotPath()).isEqualTo("form.attachment");
+        // Exit "attachment"
+        tracker.pop();
+        // Enter "metadata"
+        tracker.push("metadata");
+        assertThat(tracker.toDotPath()).isEqualTo("form.metadata");
+        // Exit "metadata"
+        tracker.pop();
+        // Exit "form"
+        tracker.pop();
+        assertThat(tracker.isEmpty()).isTrue();
+    }
+
+    @Test
+    void shouldThrowWhenPoppingEmptyTracker() {
+        PathTracker tracker = new PathTracker();
+        assertThatThrownBy(tracker::pop)
+                .isInstanceOf(java.util.NoSuchElementException.class);
+    }
+}

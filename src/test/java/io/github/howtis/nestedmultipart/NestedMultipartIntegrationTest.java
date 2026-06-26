@@ -1,0 +1,134 @@
+package io.github.howtis.nestedmultipart;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.Map;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class NestedMultipartIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    // --- DTOs ---
+
+    public static class Attachment {
+        private MultipartFile file;
+        private String description;
+
+        public MultipartFile getFile() { return file; }
+        public void setFile(MultipartFile file) { this.file = file; }
+        public String getDescription() { return description; }
+        public void setDescription(String description) { this.description = description; }
+    }
+
+    public static class PostForm {
+        private String title;
+        private Attachment attachment;
+
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+        public Attachment getAttachment() { return attachment; }
+        public void setAttachment(Attachment attachment) { this.attachment = attachment; }
+    }
+
+    public static class C {
+        private MultipartFile file;
+
+        public MultipartFile getFile() { return file; }
+        public void setFile(MultipartFile file) { this.file = file; }
+    }
+
+    public static class B {
+        private C c;
+
+        public C getC() { return c; }
+        public void setC(C c) { this.c = c; }
+    }
+
+    public static class A {
+        private B b;
+
+        public B getB() { return b; }
+        public void setB(B b) { this.b = b; }
+    }
+
+    // --- Test Controller ---
+
+    @SpringBootApplication
+    @RestController
+    static class TestController {
+
+        @PostMapping("/test-2depth")
+        ResponseEntity<Map<String, Object>> submitPostForm(@NestedMultipart PostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-3depth")
+        ResponseEntity<Map<String, Object>> submitThreeDepth(@NestedMultipart A a) {
+            boolean hasFile = a.getB() != null
+                    && a.getB().getC() != null
+                    && a.getB().getC().getFile() != null;
+            return ResponseEntity.ok(Map.of("hasFile", hasFile));
+        }
+
+        @PostMapping("/test-with-requestparam")
+        ResponseEntity<Map<String, Object>> submitWithRequestParam(
+                @NestedMultipart PostForm form,
+                @RequestParam("tag") String tag) {
+            String title = form.getTitle() != null ? form.getTitle() : "";
+            return ResponseEntity.ok(Map.of(
+                    "title", title + ":" + tag,
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+    }
+
+    // --- Tests ---
+
+    @Test
+    void shouldBindTwoDepthNestedDto() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-2depth")
+                        .file(file)
+                        .param("form.title", "My Post"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("My Post"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldCoexistWithRequestParam() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-with-requestparam")
+                        .file(file)
+                        .param("form.title", "My Post")
+                        .param("tag", "important"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("My Post:important"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+}
