@@ -208,6 +208,36 @@ class NestedMultipartIntegrationTest {
         public void setAttachment(Attachment attachment) { this.attachment = attachment; }
     }
 
+    // --- Record DTOs ---
+
+    public record RecordAttachment(MultipartFile file, String description) {}
+
+    public record RecordPostForm(String title, RecordAttachment attachment) {}
+
+    public record RecordC(MultipartFile file) {}
+
+    public record RecordB(RecordC c) {}
+
+    public record RecordA(RecordB b) {}
+
+    public record RecordItem(MultipartFile file, String description) {}
+
+    public record RecordItemListForm(List<RecordItem> items) {}
+
+    public record RecordSetItem(MultipartFile file) {}
+
+    public record RecordSetItemForm(Set<RecordSetItem> items) {}
+
+    public record RecordMultiFileForm(List<MultipartFile> images) {}
+
+    public record RecordMultiFileArrayForm(MultipartFile[] files) {}
+
+    public record RecordMapForm(Map<String, MultipartFile> documents, String title) {}
+
+    public record RecordOptionalFileForm(Optional<MultipartFile> avatar, Optional<MultipartFile> thumbnail) {}
+
+    public record RecordArticleForm(String title, String tags, MultipartFile thumb) {}
+
     // --- Test Controller ---
 
     @SpringBootApplication
@@ -361,6 +391,118 @@ class NestedMultipartIntegrationTest {
             boolean file2 = form.getAttachment() != null
                     && form.getAttachment().getFile() != null;
             return ResponseEntity.ok(Map.of("fileCount", (file1 ? 1 : 0) + (file2 ? 1 : 0)));
+        }
+
+        // --- Record endpoints ---
+
+        @PostMapping("/test-record-flat")
+        ResponseEntity<Map<String, Object>> submitRecordFlat(@NestedMultipart RecordPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.title() != null ? form.title() : "",
+                    "hasFile", form.attachment() != null && form.attachment().file() != null
+            ));
+        }
+
+        @PostMapping("/test-record-2depth")
+        ResponseEntity<Map<String, Object>> submitRecord2Depth(@NestedMultipart RecordPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.title() != null ? form.title() : "",
+                    "description", form.attachment() != null && form.attachment().description() != null
+                            ? form.attachment().description() : "",
+                    "hasFile", form.attachment() != null && form.attachment().file() != null
+            ));
+        }
+
+        @PostMapping("/test-record-3depth")
+        ResponseEntity<Map<String, Object>> submitRecord3Depth(@NestedMultipart RecordA a) {
+            boolean hasFile = a.b() != null
+                    && a.b().c() != null
+                    && a.b().c().file() != null;
+            return ResponseEntity.ok(Map.of("hasFile", hasFile));
+        }
+
+        @PostMapping("/test-record-list")
+        ResponseEntity<Map<String, Object>> submitRecordItemList(@NestedMultipart RecordItemListForm form) {
+            int fileCount = 0;
+            if (form.items() != null) {
+                for (RecordItem item : form.items()) {
+                    if (item != null && item.file() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-record-set")
+        ResponseEntity<Map<String, Object>> submitRecordSet(@NestedMultipart RecordSetItemForm form) {
+            int fileCount = 0;
+            if (form.items() != null) {
+                for (RecordSetItem item : form.items()) {
+                    if (item != null && item.file() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-record-multifile-list")
+        ResponseEntity<Map<String, Object>> submitRecordMultiFileList(@NestedMultipart RecordMultiFileForm form) {
+            int fileCount = form.images() != null ? form.images().size() : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-record-multifile-array")
+        ResponseEntity<Map<String, Object>> submitRecordMultiFileArray(@NestedMultipart RecordMultiFileArrayForm form) {
+            int fileCount = form.files() != null ? form.files().length : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-record-map")
+        ResponseEntity<Map<String, Object>> submitRecordMap(@NestedMultipart RecordMapForm form) {
+            int fileCount = form.documents() != null ? form.documents().size() : 0;
+            return ResponseEntity.ok(Map.of(
+                    "title", form.title() != null ? form.title() : "",
+                    "fileCount", fileCount
+            ));
+        }
+
+        @PostMapping("/test-record-optional")
+        ResponseEntity<Map<String, Object>> submitRecordOptional(@NestedMultipart RecordOptionalFileForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "hasAvatar", form.avatar() != null && form.avatar().isPresent(),
+                    "hasThumbnail", form.thumbnail() != null && form.thumbnail().isPresent()
+            ));
+        }
+
+        @PostMapping("/test-record-json-merge")
+        ResponseEntity<Map<String, Object>> submitRecordJsonMerge(@NestedMultipart RecordArticleForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.title() != null ? form.title() : "",
+                    "tags", form.tags() != null ? form.tags() : "",
+                    "hasThumb", form.thumb() != null
+            ));
+        }
+
+        @PostMapping("/test-record-custom-prefix")
+        ResponseEntity<Map<String, Object>> submitRecordCustomPrefix(
+                @NestedMultipart("data") RecordPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.title() != null ? form.title() : "",
+                    "hasFile", form.attachment() != null && form.attachment().file() != null
+            ));
+        }
+
+        @PostMapping("/test-record-with-requestparam")
+        ResponseEntity<Map<String, Object>> submitRecordWithRequestParam(
+                @NestedMultipart RecordPostForm form,
+                @RequestParam("tag") String tag) {
+            String title = form.title() != null ? form.title() : "";
+            return ResponseEntity.ok(Map.of(
+                    "title", title + ":" + tag,
+                    "hasFile", form.attachment() != null && form.attachment().file() != null
+            ));
         }
     }
 
@@ -645,5 +787,201 @@ class NestedMultipartIntegrationTest {
                         .file(file2))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    // --- Record tests ---
+
+    @Test
+    void shouldBindFlatRecordWithTextAndFile() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-record-flat")
+                        .file(file)
+                        .param("form.title", "My Post"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("My Post"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindTwoDepthNestedRecord() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-record-2depth")
+                        .file(file)
+                        .param("form.title", "Record Title")
+                        .param("form.attachment.description", "My Desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Record Title"))
+                .andExpect(jsonPath("$.description").value("My Desc"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindThreeDepthNestedRecord() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "a.b.c.file", "deep.txt", "text/plain", "deep".getBytes());
+
+        mockMvc.perform(multipart("/test-record-3depth")
+                        .file(file))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindRecordWithListOfRecords() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.items[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.items[1].file", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-record-list")
+                        .file(file0)
+                        .file(file1)
+                        .param("form.items[0].description", "First")
+                        .param("form.items[1].description", "Second"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindRecordWithSetOfRecords() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.items[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.items[1].file", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-record-set")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindRecordWithListOfMultipartFile() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.images", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.images", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-record-multifile-list")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindRecordWithMultipartFileArray() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.files", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.files", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-record-multifile-array")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindRecordWithMapOfMultipartFile() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.documents[contract]", "contract.pdf",
+                "application/pdf", "c".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.documents[id]", "id.jpg",
+                "image/jpeg", "i".getBytes());
+
+        mockMvc.perform(multipart("/test-record-map")
+                        .file(file0)
+                        .file(file1)
+                        .param("form.title", "Record Map"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Record Map"))
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindRecordWithOptionalPresentAndAbsent() throws Exception {
+        MockMultipartFile avatar = new MockMultipartFile(
+                "form.avatar", "avatar.png", "image/png", "a".getBytes());
+
+        mockMvc.perform(multipart("/test-record-optional")
+                        .file(avatar))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasAvatar").value(true))
+                .andExpect(jsonPath("$.hasThumbnail").value(false));
+    }
+
+    @Test
+    void shouldBindRecordWithJsonMerge() throws Exception {
+        MockMultipartFile jsonPart = new MockMultipartFile(
+                "form", "", "application/json",
+                "{\"title\":\"Hello Record\",\"tags\":\"java,record\"}".getBytes());
+
+        mockMvc.perform(multipart("/test-record-json-merge")
+                        .file(jsonPart))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Hello Record"))
+                .andExpect(jsonPath("$.tags").value("java,record"))
+                .andExpect(jsonPath("$.hasThumb").value(false));
+    }
+
+    @Test
+    void shouldBindRecordWithJsonMergeAndFilePart() throws Exception {
+        MockMultipartFile jsonPart = new MockMultipartFile(
+                "form", "", "application/json",
+                "{\"title\":\"Hello Record\",\"tags\":\"java,record\"}".getBytes());
+        MockMultipartFile thumb = new MockMultipartFile(
+                "form.thumb", "thumb.png", "image/png", "fake-image".getBytes());
+
+        mockMvc.perform(multipart("/test-record-json-merge")
+                        .file(jsonPart)
+                        .file(thumb))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Hello Record"))
+                .andExpect(jsonPath("$.tags").value("java,record"))
+                .andExpect(jsonPath("$.hasThumb").value(true));
+    }
+
+    @Test
+    void shouldBindRecordWithCustomPrefix() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "data.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-record-custom-prefix")
+                        .file(file)
+                        .param("data.title", "Custom"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Custom"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldCoexistRecordWithRequestParam() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-record-with-requestparam")
+                        .file(file)
+                        .param("form.title", "My Post")
+                        .param("tag", "important"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("My Post:important"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldHandleNoMatchingFilesForRecord() throws Exception {
+        mockMvc.perform(multipart("/test-record-flat")
+                        .param("form.title", "No File"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("No File"))
+                .andExpect(jsonPath("$.hasFile").value(false));
     }
 }

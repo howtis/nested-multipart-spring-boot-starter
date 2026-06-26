@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletRequest;
 import org.springframework.beans.MutablePropertyValues;
 import org.springframework.core.MethodParameter;
+import org.springframework.util.ReflectionUtils;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.DataBinder;
 import org.springframework.web.bind.support.WebDataBinderFactory;
@@ -14,10 +15,21 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartRequest;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.RecordComponent;
+import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -52,6 +64,40 @@ public class NestedMultipartArgumentResolver implements HandlerMethodArgumentRes
                                    ModelAndViewContainer mav,
                                    NativeWebRequest webRequest,
                                    WebDataBinderFactory binderFactory) throws Exception {
+        Class<?> paramType = parameter.getParameterType();
+        if (paramType.isRecord()) {
+            return resolveRecordArgument(parameter, webRequest);
+        }
+        return resolveRegularArgument(parameter, webRequest);
+    }
+
+    /**
+     * Constructive binding for records: collects all request values and builds
+     * the record tree bottom-up, since records cannot be mutated after construction.
+     */
+    private Object resolveRecordArgument(MethodParameter parameter,
+                                          NativeWebRequest webRequest) throws Exception {
+        Class<?> recordType = parameter.getParameterType();
+        ServletRequest servletRequest = webRequest.getNativeRequest(ServletRequest.class);
+        if (servletRequest == null) {
+            throw new IllegalStateException(
+                    "No ServletRequest available for @NestedMultipart parameter '"
+                            + parameter.getParameterName() + "'");
+        }
+        String paramName = resolveParameterName(parameter);
+
+        // Collect all request data into a flat value map keyed by dot-path
+        // relative to the parameter prefix, e.g. "title", "attachment.file", etc.
+        Map<String, Object> valueMap = collectRequestValues(servletRequest, paramName);
+
+        return constructRecord(recordType, "", valueMap, paramName);
+    }
+
+    /**
+     * Existing mutable binding for regular classes using DataBinder + injector.
+     */
+    private Object resolveRegularArgument(MethodParameter parameter,
+                                           NativeWebRequest webRequest) throws Exception {
         Object target = createTargetInstance(parameter);
 
         ServletRequest servletRequest = webRequest.getNativeRequest(ServletRequest.class);
@@ -61,9 +107,6 @@ public class NestedMultipartArgumentResolver implements HandlerMethodArgumentRes
                             + parameter.getParameterName() + "'");
         }
 
-        // Pass 1: bind text/primitive fields. Strip the parameter name prefix
-        // from request parameter keys so the DataBinder maps them directly to
-        // properties (e.g., "form.title" -> "title").
         String paramName = resolveParameterName(parameter);
         String prefix = paramName + ".";
         MutablePropertyValues mpvs = new MutablePropertyValues();
@@ -86,12 +129,10 @@ public class NestedMultipartArgumentResolver implements HandlerMethodArgumentRes
                             + binder.getBindingResult());
         }
 
-        // Pass 1.5: process JSON parts if this is a multipart request
         if (servletRequest instanceof MultipartRequest multipartRequest) {
             processJsonParts(target, multipartRequest, paramName, textBoundFields);
         }
 
-        // Pass 2: inject MultipartFile fields if this is a multipart request
         if (servletRequest instanceof MultipartRequest multipartRequest) {
             PathTracker tracker = new PathTracker();
             tracker.push(paramName);
@@ -102,19 +143,307 @@ public class NestedMultipartArgumentResolver implements HandlerMethodArgumentRes
     }
 
     private Object createTargetInstance(MethodParameter parameter) {
+        Class<?> type = parameter.getParameterType();
         try {
-            return parameter.getParameterType().getDeclaredConstructor().newInstance();
+            return type.getDeclaredConstructor().newInstance();
         } catch (NoSuchMethodException e) {
             throw new IllegalArgumentException(
-                    "Cannot instantiate '" + parameter.getParameterType().getName()
+                    "Cannot instantiate '" + type.getName()
                             + "': no default constructor. "
                             + "@NestedMultipart DTOs must have a no-arg constructor.",
                     e);
         } catch (Exception e) {
             throw new IllegalArgumentException(
-                    "Failed to instantiate '" + parameter.getParameterType().getName() + "'",
+                    "Failed to instantiate '" + type.getName() + "'",
                     e);
         }
+    }
+
+    // --- Record construction support ---
+
+    /**
+     * Collects all request values (text parameters, multipart files, JSON parts)
+     * into a flat map keyed by dot-path relative to the parameter name.
+     */
+    private Map<String, Object> collectRequestValues(ServletRequest servletRequest,
+                                                       String paramName) throws Exception {
+        Map<String, Object> values = new HashMap<>();
+        String prefix = paramName + ".";
+
+        // Text parameters
+        Enumeration<String> paramNames = servletRequest.getParameterNames();
+        while (paramNames.hasMoreElements()) {
+            String name = paramNames.nextElement();
+            if (name.startsWith(prefix)) {
+                String key = name.substring(prefix.length());
+                String[] paramValues = servletRequest.getParameterValues(name);
+                if (paramValues != null && paramValues.length == 1) {
+                    values.put(key, paramValues[0]);
+                } else if (paramValues != null) {
+                    values.put(key, paramValues);
+                }
+            }
+        }
+
+        // Multipart files
+        if (servletRequest instanceof MultipartRequest multipartRequest) {
+            Iterator<String> fileNames = multipartRequest.getFileNames();
+            while (fileNames.hasNext()) {
+                String name = fileNames.next();
+                if (name.equals(paramName)) {
+                    // JSON part - handled below
+                    MultipartFile part = multipartRequest.getFile(name);
+                    if (part != null && isJsonContentType(part.getContentType())) {
+                        Map<String, Object> jsonFields = parseJsonPart(part);
+                        for (Map.Entry<String, Object> entry : jsonFields.entrySet()) {
+                            if (values.containsKey(entry.getKey())) {
+                                throw new IllegalStateException(
+                                        "Conflict detected for @NestedMultipart parameter '"
+                                                + paramName + "': field '" + entry.getKey()
+                                                + "' is present in both JSON part and form-data text parameter");
+                            }
+                            values.put(entry.getKey(), entry.getValue());
+                        }
+                    }
+                } else if (name.startsWith(prefix)) {
+                    String key = name.substring(prefix.length());
+                    List<MultipartFile> files = multipartRequest.getFiles(name);
+                    if (files != null && files.size() == 1) {
+                        values.put(key, files.get(0));
+                    } else if (files != null && !files.isEmpty()) {
+                        values.put(key, files);
+                    }
+                }
+            }
+        }
+
+        return values;
+    }
+
+    private Map<String, Object> parseJsonPart(MultipartFile part) throws Exception {
+        byte[] bytes = part.getBytes();
+        String json = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        return objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
+    }
+
+    /**
+     * Recursively constructs a record (or nested record) from the flat value map.
+     *
+     * @param type the record class to construct
+     * @param pathPrefix the dot-path prefix for this record's fields, e.g. "attachment"
+     * @param valueMap the flat map of all request values
+     * @param paramName the top-level parameter name for error messages
+     */
+    static Object constructRecord(Class<?> type, String pathPrefix,
+                                   Map<String, Object> valueMap, String paramName) {
+        RecordComponent[] components = type.getRecordComponents();
+        Object[] args = new Object[components.length];
+        Class<?>[] paramTypes = new Class<?>[components.length];
+
+        for (int i = 0; i < components.length; i++) {
+            RecordComponent component = components[i];
+            Class<?> compType = component.getType();
+            paramTypes[i] = compType;
+            String fieldPath = pathPrefix.isEmpty()
+                    ? component.getName()
+                    : pathPrefix + "." + component.getName();
+
+            if (compType.isRecord()) {
+                args[i] = constructRecord(compType, fieldPath, valueMap, paramName);
+            } else if (compType == Optional.class
+                    && isOptionalMultipartFile(component)) {
+                MultipartFile file = getMultipartFile(valueMap, fieldPath);
+                args[i] = Optional.ofNullable(file);
+            } else if (List.class.isAssignableFrom(compType)
+                    && isRecordList(component)) {
+                Class<?> elementType = getElementType(component);
+                args[i] = constructRecordList(elementType, fieldPath, valueMap, paramName);
+            } else if (List.class.isAssignableFrom(compType)
+                    && getRawElementType(component) == MultipartFile.class) {
+                args[i] = getMultipartFileList(valueMap, fieldPath);
+            } else if (compType.isArray()
+                    && compType.getComponentType().isRecord()) {
+                Class<?> elementType = compType.getComponentType();
+                List<?> list = constructRecordList(elementType, fieldPath, valueMap, paramName);
+                args[i] = list.toArray(
+                        (Object[]) java.lang.reflect.Array.newInstance(elementType, list.size()));
+            } else if (compType.isArray()
+                    && compType.getComponentType() == MultipartFile.class) {
+                List<MultipartFile> files = getMultipartFileList(valueMap, fieldPath);
+                args[i] = files != null ? files.toArray(new MultipartFile[0]) : null;
+            } else if (Set.class.isAssignableFrom(compType)
+                    && !List.class.isAssignableFrom(compType)
+                    && isRecordSet(component)) {
+                Class<?> elementType = getElementType(component);
+                List<?> list = constructRecordList(elementType, fieldPath, valueMap, paramName);
+                args[i] = new LinkedHashSet<>(list);
+            } else if (Map.class.isAssignableFrom(compType)
+                    && isMapOfMultipartFile(component)) {
+                args[i] = getMultipartFileMap(valueMap, fieldPath);
+            } else if (MultipartFile.class.isAssignableFrom(compType)) {
+                args[i] = getMultipartFile(valueMap, fieldPath);
+            } else if (compType == String.class) {
+                args[i] = valueMap.get(fieldPath);
+            } else if (compType == List.class
+                    && !isRecordList(component)) {
+                args[i] = getMultipartFileList(valueMap, fieldPath);
+            } else {
+                // unknown type - try as string
+                Object raw = valueMap.get(fieldPath);
+                if (raw instanceof String s) {
+                    args[i] = convertStringValue(s, compType);
+                } else {
+                    args[i] = raw;
+                }
+            }
+        }
+
+        try {
+            Constructor<?> ctor = type.getDeclaredConstructor(paramTypes);
+            ReflectionUtils.makeAccessible(ctor);
+            return ctor.newInstance(args);
+        } catch (Exception e) {
+            throw new IllegalArgumentException(
+                    "Failed to construct record '" + type.getName()
+                            + "' for parameter '" + paramName + "'", e);
+        }
+    }
+
+    private static Object convertStringValue(String s, Class<?> targetType) {
+        if (targetType == String.class) return s;
+        if (targetType == Integer.class || targetType == int.class) return Integer.parseInt(s);
+        if (targetType == Long.class || targetType == long.class) return Long.parseLong(s);
+        if (targetType == Double.class || targetType == double.class) return Double.parseDouble(s);
+        if (targetType == Float.class || targetType == float.class) return Float.parseFloat(s);
+        if (targetType == Boolean.class || targetType == boolean.class) return Boolean.parseBoolean(s);
+        if (targetType == Short.class || targetType == short.class) return Short.parseShort(s);
+        if (targetType == Byte.class || targetType == byte.class) return Byte.parseByte(s);
+        return s;
+    }
+
+    private static List<?> constructRecordList(Class<?> elementType, String fieldPath,
+                                                Map<String, Object> valueMap, String paramName) {
+        String prefix = fieldPath + "[";
+        Set<Integer> indices = new HashSet<>();
+        for (String key : valueMap.keySet()) {
+            if (key.startsWith(prefix)) {
+                int end = key.indexOf(']', prefix.length());
+                if (end > prefix.length()) {
+                    try {
+                        indices.add(Integer.parseInt(key.substring(prefix.length(), end)));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+        if (indices.isEmpty()) {
+            return List.of();
+        }
+        int maxIndex = indices.stream().max(Integer::compareTo).orElse(0);
+        List<Object> result = new ArrayList<>(maxIndex + 1);
+        for (int i = 0; i <= maxIndex; i++) {
+            result.add(null);
+        }
+        for (int i : indices) {
+            String elemPath = fieldPath + "[" + i + "]";
+            result.set(i, constructRecord(elementType, elemPath, valueMap, paramName));
+        }
+        return result;
+    }
+
+    private static MultipartFile getMultipartFile(Map<String, Object> valueMap, String fieldPath) {
+        Object value = valueMap.get(fieldPath);
+        if (value instanceof MultipartFile f) {
+            return f;
+        }
+        if (value instanceof List<?> list && !list.isEmpty()
+                && list.get(0) instanceof MultipartFile f) {
+            return f;
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<MultipartFile> getMultipartFileList(Map<String, Object> valueMap,
+                                                               String fieldPath) {
+        Object value = valueMap.get(fieldPath);
+        if (value instanceof List<?> list) {
+            return (List<MultipartFile>) list;
+        }
+        if (value instanceof MultipartFile f) {
+            return List.of(f);
+        }
+        return List.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, MultipartFile> getMultipartFileMap(
+            Map<String, Object> valueMap, String fieldPath) {
+        String prefix = fieldPath + "[";
+        Map<String, MultipartFile> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : valueMap.entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith(prefix) && entry.getValue() instanceof MultipartFile f) {
+                int end = key.indexOf(']', prefix.length());
+                if (end > prefix.length()) {
+                    String mapKey = key.substring(prefix.length(), end);
+                    if (!mapKey.matches("\\d+")) {
+                        result.put(mapKey, f);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private static boolean isOptionalMultipartFile(RecordComponent component) {
+        Type genericType = component.getGenericType();
+        if (genericType instanceof ParameterizedType pt) {
+            Type[] args = pt.getActualTypeArguments();
+            return args.length > 0 && args[0] == MultipartFile.class;
+        }
+        return false;
+    }
+
+    private static boolean isRecordList(RecordComponent component) {
+        Class<?> elementType = getRawElementType(component);
+        return elementType != null && elementType.isRecord();
+    }
+
+    private static boolean isRecordSet(RecordComponent component) {
+        Class<?> elementType = getRawElementType(component);
+        return elementType != null && elementType.isRecord();
+    }
+
+    private static boolean isMapOfMultipartFile(RecordComponent component) {
+        Type genericType = component.getGenericType();
+        if (genericType instanceof ParameterizedType pt) {
+            Type[] args = pt.getActualTypeArguments();
+            return args.length == 2 && args[0] == String.class
+                    && args[1] == MultipartFile.class;
+        }
+        return false;
+    }
+
+    private static Class<?> getRawElementType(RecordComponent component) {
+        Type genericType = component.getGenericType();
+        if (genericType instanceof ParameterizedType pt) {
+            Type[] args = pt.getActualTypeArguments();
+            if (args.length > 0 && args[0] instanceof Class<?> c) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private static Class<?> getElementType(RecordComponent component) {
+        Class<?> elementType = getRawElementType(component);
+        if (elementType == null) {
+            throw new IllegalArgumentException(
+                    "Cannot determine element type for component '"
+                            + component.getName() + "'");
+        }
+        return elementType;
     }
 
     private String resolveParameterName(MethodParameter parameter) {
