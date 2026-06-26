@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -69,6 +70,23 @@ class NestedMultipartIntegrationTest {
         public void setB(B b) { this.b = b; }
     }
 
+    public static class Item {
+        private MultipartFile file;
+        private String description;
+
+        public MultipartFile getFile() { return file; }
+        public void setFile(MultipartFile file) { this.file = file; }
+        public String getDescription() { return description; }
+        public void setDescription(String description) { this.description = description; }
+    }
+
+    public static class ItemListForm {
+        private List<Item> items;
+
+        public List<Item> getItems() { return items; }
+        public void setItems(List<Item> items) { this.items = items; }
+    }
+
     // --- Test Controller ---
 
     @SpringBootApplication
@@ -101,6 +119,19 @@ class NestedMultipartIntegrationTest {
                     "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
             ));
         }
+
+        @PostMapping("/test-list")
+        ResponseEntity<Map<String, Object>> submitItemList(@NestedMultipart ItemListForm form) {
+            int fileCount = 0;
+            if (form.getItems() != null) {
+                for (Item item : form.getItems()) {
+                    if (item != null && item.getFile() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
     }
 
     // --- Tests ---
@@ -130,5 +161,21 @@ class NestedMultipartIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("My Post:important"))
                 .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindListWithFilesAndTextFields() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.items[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.items[1].file", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-list")
+                        .file(file0)
+                        .file(file1)
+                        .param("form.items[0].description", "First")
+                        .param("form.items[1].description", "Second"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
     }
 }

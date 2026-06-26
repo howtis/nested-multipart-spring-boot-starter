@@ -2,6 +2,7 @@ package io.github.howtis.nestedmultipart;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.stream.Collectors;
 
 /**
  * Accumulates and restores the current dot-path during DFS traversal of a DTO
@@ -11,13 +12,20 @@ import java.util.Deque;
  */
 public class PathTracker {
 
-    private final Deque<String> segments = new ArrayDeque<>();
+    private final Deque<Segment> segments = new ArrayDeque<>();
 
     /**
-     * Enter a field, push its name onto the segment stack.
+     * Enter a field, push its name onto the segment stack (no index).
      */
     public void push(String segment) {
-        segments.addLast(segment);
+        segments.addLast(Segment.of(segment));
+    }
+
+    /**
+     * Enter a field at a specific index, push its name and index onto the segment stack.
+     */
+    public void push(String name, int index) {
+        segments.addLast(Segment.of(name, index));
     }
 
     /**
@@ -29,9 +37,12 @@ public class PathTracker {
 
     /**
      * Build the current dot-path from the accumulated segments.
+     * Indexed segments produce {@code name[index]}, others produce {@code name}.
      */
     public String toDotPath() {
-        return String.join(".", segments);
+        return segments.stream()
+                .map(s -> s.hasIndex() ? s.name() + "[" + s.index() + "]" : s.name())
+                .collect(Collectors.joining("."));
     }
 
     /**
@@ -39,5 +50,15 @@ public class PathTracker {
      */
     public boolean isEmpty() {
         return segments.isEmpty();
+    }
+
+    private record Segment(String name, int index, boolean hasIndex) {
+        static Segment of(String name) {
+            return new Segment(name, -1, false);
+        }
+
+        static Segment of(String name, int index) {
+            return new Segment(name, index, true);
+        }
     }
 }
