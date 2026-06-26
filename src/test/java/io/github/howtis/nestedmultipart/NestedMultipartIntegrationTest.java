@@ -654,7 +654,7 @@ class NestedMultipartIntegrationTest {
     }
 
     @Test
-    void shouldBindMapOfStringToStringViaPass1() throws Exception {
+    void shouldBindMapOfStringToStringViaParameterBinding() throws Exception {
         mockMvc.perform(multipart("/test-map-text")
                         .param("form.metadata[key1]", "value1")
                         .param("form.metadata[key2]", "value2"))

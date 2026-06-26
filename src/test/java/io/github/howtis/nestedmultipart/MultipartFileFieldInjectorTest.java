@@ -4,10 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockMultipartHttpServletRequest;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.multipart.MultipartRequest;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -303,13 +301,13 @@ class MultipartFileFieldInjectorTest {
     }
 
     @Test
-    void shouldReusePass1ListElements() {
+    void shouldReusePreInitializedListElements() {
         MockMultipartHttpServletRequest request = new MockMultipartHttpServletRequest();
         request.addFile(new MockMultipartFile(
                 "form.items[0].file", "a.txt", "text/plain", "a".getBytes()));
 
         ItemListForm form = new ItemListForm();
-        // Simulate Pass 1: DataBinder created elements with description
+        // DataBinder created elements with description
         form.items = new ArrayList<>();
         Item item0 = new Item();
         item0.description = "from-pass1";
@@ -320,10 +318,10 @@ class MultipartFileFieldInjectorTest {
         tracker.push("form");
         injector.inject(form, request, tracker);
 
-        // item[0] should retain Pass 1 description and have file injected
+        // item[0] should retain pre-bound description and have file injected
         assertThat(form.getItems().get(0).getDescription()).isEqualTo("from-pass1");
         assertThat(form.getItems().get(0).getFile()).isNotNull();
-        // item[1] was from Pass 1 but has no file, should remain
+        // item[1] was pre-bound but has no file, should remain
         assertThat(form.getItems().get(1).getFile()).isNull();
     }
 
@@ -368,7 +366,7 @@ class MultipartFileFieldInjectorTest {
     @Test
     void shouldSkipListOfNonTraversableElements() {
         MockMultipartHttpServletRequest request = new MockMultipartHttpServletRequest();
-        // List<String> should be skipped (Pass 1 handles it)
+        // List<String> should be skipped (handled by parameter binding)
 
         // Create a DTO with List<String> - this is handled in the test class
         class StringListForm {

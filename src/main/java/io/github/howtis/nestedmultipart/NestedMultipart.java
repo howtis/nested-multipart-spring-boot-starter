@@ -6,10 +6,9 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Annotation to trigger the two-pass binding process for multipart form data on
- * nested DTOs. The annotated controller parameter will first have its text/primitive
- * fields bound via {@code ServletRequestDataBinder} (Pass 1), then have its
- * {@code MultipartFile} fields injected via recursive reflection traversal (Pass 2).
+ * Annotation to enable binding of multipart form data onto nested DTOs.
+ * Text and primitive fields are bound via {@code ServletRequestDataBinder},
+ * and {@code MultipartFile} fields are injected via recursive reflection traversal.
  *
  * <pre>{@code
  * @PostMapping("/submit")

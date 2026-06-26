@@ -33,21 +33,16 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * {@link HandlerMethodArgumentResolver} that performs multi-pass binding for
- * {@code multipart/form-data} requests on parameters annotated with
- * {@link NestedMultipart}.
+ * {@link HandlerMethodArgumentResolver} that binds {@code multipart/form-data}
+ * requests onto parameters annotated with {@link NestedMultipart}.
  *
- * <p><strong>Pass 1</strong>: Uses {@link DataBinder} to bind
- * text/primitive fields from the request onto the DTO.</p>
- *
- * <p><strong>Pass 1.5</strong>: Processes JSON parts
- * ({@code Content-Type: application/json}) via Jackson deserialization,
- * merging their fields into the DTO. A conflict is raised when a field
- * appears in both a text parameter and a JSON part.</p>
- *
- * <p><strong>Pass 2</strong>: Uses {@link MultipartFileFieldInjector} to
- * recursively traverse the DTO tree and inject {@code MultipartFile} fields
- * via dot-path matching against the {@link MultipartRequest}.</p>
+ * <p>Text and primitive fields are bound via {@link DataBinder}.
+ * JSON parts ({@code Content-Type: application/json}) are deserialized
+ * via Jackson and merged into the DTO, with a conflict raised when a field
+ * appears in both a text parameter and a JSON part.
+ * {@link MultipartFile} fields are injected via
+ * {@link MultipartFileFieldInjector} using dot-path matching against the
+ * {@link MultipartRequest}.</p>
  */
 public class NestedMultipartArgumentResolver implements HandlerMethodArgumentResolver {
 

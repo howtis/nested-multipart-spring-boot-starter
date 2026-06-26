@@ -28,7 +28,7 @@ import java.util.Set;
  * {@code request.getFile(dotPath)}. Nested complex objects are lazy-initialized
  * (via default constructor) and traversed recursively. Primitive, wrapper, and
  * {@code String} fields are skipped, they are expected to have been bound already
- * during Pass 1 by {@code ServletRequestDataBinder}.</p>
+ * by {@code ServletRequestDataBinder}.</p>
  */
 public class MultipartFileFieldInjector {
 
@@ -122,7 +122,7 @@ public class MultipartFileFieldInjector {
                 injectInternal(fieldValue, request, tracker, visited);
                 tracker.pop();
             }
-            // else: primitive, wrapper, String, etc. - skip (bound by Pass 1)
+            // else: primitive, wrapper, String, etc. -- skip
         }
     }
 
@@ -246,7 +246,7 @@ public class MultipartFileFieldInjector {
         String prefix = resolveDotPath(tracker, field.getName());
         Set<Integer> indices = discoverIndices(prefix, request);
 
-        // Account for existing elements from Pass 1
+        // Account for existing pre-initialized elements
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i) != null) {
                 indices.add(i);
@@ -282,7 +282,7 @@ public class MultipartFileFieldInjector {
         String prefix = resolveDotPath(tracker, field.getName());
         Set<Integer> indices = discoverIndices(prefix, request);
 
-        // Account for existing elements from Pass 1
+        // Account for existing pre-initialized elements
         int existingLength = (array != null) ? array.length : 0;
         for (int i = 0; i < existingLength; i++) {
             if (array[i] != null) {
