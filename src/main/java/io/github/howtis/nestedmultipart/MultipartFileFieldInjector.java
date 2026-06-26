@@ -37,6 +37,10 @@ public class MultipartFileFieldInjector {
     /**
      * Entry point: inject {@code MultipartFile} values into {@code target} using
      * the given request and path tracker.
+     *
+     * @param target the root DTO object to inject files into
+     * @param request the multipart request containing file parts
+     * @param tracker the path tracker initialized with the parameter name prefix
      */
     public void inject(Object target, MultipartRequest request, PathTracker tracker) {
         injectInternal(target, request, tracker,

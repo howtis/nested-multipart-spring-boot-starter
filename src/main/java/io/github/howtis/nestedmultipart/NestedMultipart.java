@@ -23,6 +23,8 @@ public @interface NestedMultipart {
     /**
      * The parameter name. When left empty (the default), the parameter name is
      * inferred from the reflection metadata.
+     *
+     * @return the parameter name, or empty string to use reflection metadata
      */
     String value() default "";
 }

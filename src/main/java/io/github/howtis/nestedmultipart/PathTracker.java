@@ -16,6 +16,8 @@ public class PathTracker {
 
     /**
      * Enter a field, push its name onto the segment stack (no index).
+     *
+     * @param segment the field name to push onto the stack
      */
     public void push(String segment) {
         segments.addLast(Segment.of(segment));
@@ -23,6 +25,9 @@ public class PathTracker {
 
     /**
      * Enter a field at a specific index, push its name and index onto the segment stack.
+     *
+     * @param name the field name to push onto the stack
+     * @param index the index of the element within a collection or array
      */
     public void push(String name, int index) {
         segments.addLast(Segment.of(name, index));
@@ -38,6 +43,8 @@ public class PathTracker {
     /**
      * Build the current dot-path from the accumulated segments.
      * Indexed segments produce {@code name[index]}, others produce {@code name}.
+     *
+     * @return the current dot-path, e.g. {@code "user.profile.avatar"}
      */
     public String toDotPath() {
         return segments.stream()
@@ -47,6 +54,8 @@ public class PathTracker {
 
     /**
      * Whether the segment stack is empty (no field has been entered yet).
+     *
+     * @return {@code true} if no segments are on the stack
      */
     public boolean isEmpty() {
         return segments.isEmpty();

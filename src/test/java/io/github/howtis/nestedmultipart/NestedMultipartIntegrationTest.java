@@ -87,6 +87,34 @@ class NestedMultipartIntegrationTest {
         public void setItems(List<Item> items) { this.items = items; }
     }
 
+    public static class SetItem {
+        private MultipartFile file;
+
+        public MultipartFile getFile() { return file; }
+        public void setFile(MultipartFile file) { this.file = file; }
+    }
+
+    public static class SetItemForm {
+        private java.util.Set<SetItem> items;
+
+        public java.util.Set<SetItem> getItems() { return items; }
+        public void setItems(java.util.Set<SetItem> items) { this.items = items; }
+    }
+
+    public static class MultiFileForm {
+        private List<MultipartFile> images;
+
+        public List<MultipartFile> getImages() { return images; }
+        public void setImages(List<MultipartFile> images) { this.images = images; }
+    }
+
+    public static class MultiFileArrayForm {
+        private MultipartFile[] files;
+
+        public MultipartFile[] getFiles() { return files; }
+        public void setFiles(MultipartFile[] files) { this.files = files; }
+    }
+
     // --- Test Controller ---
 
     @SpringBootApplication
@@ -125,6 +153,31 @@ class NestedMultipartIntegrationTest {
             int fileCount = 0;
             if (form.getItems() != null) {
                 for (Item item : form.getItems()) {
+                    if (item != null && item.getFile() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-multifile-list")
+        ResponseEntity<Map<String, Object>> submitMultiFileList(@NestedMultipart MultiFileForm form) {
+            int fileCount = form.getImages() != null ? form.getImages().size() : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-multifile-array")
+        ResponseEntity<Map<String, Object>> submitMultiFileArray(@NestedMultipart MultiFileArrayForm form) {
+            int fileCount = form.getFiles() != null ? form.getFiles().length : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-set")
+        ResponseEntity<Map<String, Object>> submitSet(@NestedMultipart SetItemForm form) {
+            int fileCount = 0;
+            if (form.getItems() != null) {
+                for (SetItem item : form.getItems()) {
                     if (item != null && item.getFile() != null) {
                         fileCount++;
                     }
@@ -175,6 +228,59 @@ class NestedMultipartIntegrationTest {
                         .file(file1)
                         .param("form.items[0].description", "First")
                         .param("form.items[1].description", "Second"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindThreeDepthNestedDto() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "a.b.c.file", "deep.txt", "text/plain", "deep".getBytes());
+
+        mockMvc.perform(multipart("/test-3depth")
+                        .file(file))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindListOfMultipartFileDirect() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.images", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.images", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-multifile-list")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindMultipartFileArrayDirect() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.files", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.files", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-multifile-array")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindSetWithFiles() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.items[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.items[1].file", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-set")
+                        .file(file0)
+                        .file(file1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.fileCount").value(2));
     }
