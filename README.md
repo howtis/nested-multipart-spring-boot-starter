@@ -274,8 +274,8 @@ flowchart TD
     A[multipart/form-data Request] --> B[Pass 1: DataBinder]
     B --> C[Pass 1.5: JSON Merge]
     C --> D[Pass 2: File Injection]
-    B -->|Binds text fields| E[form.title, form.items[0].description]
-    C -->|Merges JSON body| F[form: {'title':'...','tags':'...'}]
+    B -->|Binds text fields| E["form.title, form.items[0].description"]
+    C -->|Merges JSON body| F["form: {'title':'...','tags':'...'}"]
     D -->|Injects MultipartFile| G[form.attachment.file, form.images]
 ```
 

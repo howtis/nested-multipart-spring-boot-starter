@@ -274,8 +274,8 @@ flowchart TD
     A[multipart/form-data 요청] --> B[1단계: DataBinder]
     B --> C[1.5단계: JSON 병합]
     C --> D[2단계: 파일 주입]
-    B -->|텍스트 필드 바인딩| E[form.title, form.items[0].description]
-    C -->|JSON 바디 병합| F[form: {'title':'...','tags':'...'}]
+    B -->|텍스트 필드 바인딩| E["form.title, form.items[0].description"]
+    C -->|JSON 바디 병합| F["form: {'title':'...','tags':'...'}"]
     D -->|MultipartFile 주입| G[form.attachment.file, form.images]
 ```
 
