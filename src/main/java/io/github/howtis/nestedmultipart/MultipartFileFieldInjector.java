@@ -115,7 +115,7 @@ public class MultipartFileFieldInjector {
             } else if (shouldTraverse(fieldType)) {
                 Object fieldValue = ReflectionUtils.getField(field, target);
                 if (fieldValue == null) {
-                    fieldValue = createInstance(fieldType);
+                    fieldValue = createInstance(fieldType, field.getName());
                     ReflectionUtils.setField(field, target, fieldValue);
                 }
                 tracker.push(field.getName());
@@ -263,7 +263,7 @@ public class MultipartFileFieldInjector {
         for (int i = 0; i <= maxIndex; i++) {
             Object element = list.get(i);
             if (element == null && indices.contains(i)) {
-                element = createInstance(elementType);
+                element = createInstance(elementType, field.getName());
                 list.set(i, element);
             }
             if (element != null) {
@@ -303,7 +303,7 @@ public class MultipartFileFieldInjector {
         for (int i = 0; i <= maxIndex; i++) {
             Object element = newArray[i];
             if (element == null && indices.contains(i)) {
-                element = createInstance(componentType);
+                element = createInstance(componentType, field.getName());
                 newArray[i] = element;
             }
             if (element != null) {
@@ -345,7 +345,7 @@ public class MultipartFileFieldInjector {
         for (int i = 0; i <= maxIndex; i++) {
             Object element = elementList.get(i);
             if (element == null && indices.contains(i)) {
-                element = createInstance(elementType);
+                element = createInstance(elementType, field.getName());
                 elementList.set(i, element);
             }
             if (element != null) {
@@ -409,7 +409,7 @@ public class MultipartFileFieldInjector {
         }
     }
 
-    private Object createInstance(Class<?> type) {
+    private Object createInstance(Class<?> type, String fieldName) {
         try {
             Constructor<?> constructor = type.getDeclaredConstructor();
             ReflectionUtils.makeAccessible(constructor);
@@ -417,11 +417,13 @@ public class MultipartFileFieldInjector {
         } catch (NoSuchMethodException e) {
             throw new IllegalArgumentException(
                     "Cannot instantiate '" + type.getName()
+                            + "' for field '" + fieldName
                             + "': no default constructor. Ensure nested DTOs have a no-arg constructor.",
                     e);
         } catch (Exception e) {
             throw new IllegalArgumentException(
-                    "Failed to instantiate '" + type.getName() + "'", e);
+                    "Failed to instantiate '" + type.getName()
+                            + "' for field '" + fieldName + "'", e);
         }
     }
 }

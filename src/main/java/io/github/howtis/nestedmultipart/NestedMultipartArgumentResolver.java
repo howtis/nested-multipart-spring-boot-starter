@@ -7,7 +7,10 @@ import org.springframework.beans.MutablePropertyValues;
 import org.springframework.core.MethodParameter;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.util.StringUtils;
+import org.springframework.validation.BindingResult;
 import org.springframework.validation.DataBinder;
+import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
@@ -119,9 +122,21 @@ public class NestedMultipartArgumentResolver implements HandlerMethodArgumentRes
         binder.bind(mpvs);
 
         if (binder.getBindingResult().hasErrors()) {
+            BindingResult bindingResult = binder.getBindingResult();
+            List<String> errorDetails = new ArrayList<>();
+            for (FieldError fe : bindingResult.getFieldErrors()) {
+                String message = fe.getDefaultMessage() != null
+                        ? fe.getDefaultMessage() : "unknown error";
+                errorDetails.add(paramName + "." + fe.getField() + ": " + message);
+            }
+            for (ObjectError ge : bindingResult.getGlobalErrors()) {
+                String message = ge.getDefaultMessage() != null
+                        ? ge.getDefaultMessage() : "unknown error";
+                errorDetails.add(paramName + ": " + message);
+            }
             throw new IllegalStateException(
-                    "Binding failed for @NestedMultipart parameter '" + paramName + "': "
-                            + binder.getBindingResult());
+                    "Binding failed for @NestedMultipart parameter '" + paramName
+                            + "': " + errorDetails);
         }
 
         if (servletRequest instanceof MultipartRequest multipartRequest) {
@@ -286,7 +301,7 @@ public class NestedMultipartArgumentResolver implements HandlerMethodArgumentRes
                 // unknown type - try as string
                 Object raw = valueMap.get(fieldPath);
                 if (raw instanceof String s) {
-                    args[i] = convertStringValue(s, compType);
+                    args[i] = convertStringValue(s, compType, fieldPath);
                 } else {
                     args[i] = raw;
                 }
@@ -298,22 +313,34 @@ public class NestedMultipartArgumentResolver implements HandlerMethodArgumentRes
             ReflectionUtils.makeAccessible(ctor);
             return ctor.newInstance(args);
         } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Failed to construct record '" + type.getName()
-                            + "' for parameter '" + paramName + "'", e);
+            String message = "Failed to construct record '" + type.getName()
+                    + "' for parameter '" + paramName + "'";
+            if (!pathPrefix.isEmpty()) {
+                message += " at path '" + pathPrefix + "'";
+            }
+            if (e.getCause() != null) {
+                message += ": " + e.getCause().getMessage();
+            }
+            throw new IllegalArgumentException(message, e);
         }
     }
 
-    private static Object convertStringValue(String s, Class<?> targetType) {
-        if (targetType == String.class) return s;
-        if (targetType == Integer.class || targetType == int.class) return Integer.parseInt(s);
-        if (targetType == Long.class || targetType == long.class) return Long.parseLong(s);
-        if (targetType == Double.class || targetType == double.class) return Double.parseDouble(s);
-        if (targetType == Float.class || targetType == float.class) return Float.parseFloat(s);
-        if (targetType == Boolean.class || targetType == boolean.class) return Boolean.parseBoolean(s);
-        if (targetType == Short.class || targetType == short.class) return Short.parseShort(s);
-        if (targetType == Byte.class || targetType == byte.class) return Byte.parseByte(s);
-        return s;
+    private static Object convertStringValue(String s, Class<?> targetType, String fieldPath) {
+        try {
+            if (targetType == String.class) return s;
+            if (targetType == Integer.class || targetType == int.class) return Integer.parseInt(s);
+            if (targetType == Long.class || targetType == long.class) return Long.parseLong(s);
+            if (targetType == Double.class || targetType == double.class) return Double.parseDouble(s);
+            if (targetType == Float.class || targetType == float.class) return Float.parseFloat(s);
+            if (targetType == Boolean.class || targetType == boolean.class) return Boolean.parseBoolean(s);
+            if (targetType == Short.class || targetType == short.class) return Short.parseShort(s);
+            if (targetType == Byte.class || targetType == byte.class) return Byte.parseByte(s);
+            return s;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(
+                    "Cannot convert value '" + s + "' to " + targetType.getSimpleName()
+                            + " for field '" + fieldPath + "'");
+        }
     }
 
     private static List<?> constructRecordList(Class<?> elementType, String fieldPath,
