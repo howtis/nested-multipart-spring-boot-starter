@@ -1,6 +1,9 @@
 package io.github.howtis.nestedmultipart;
 
+import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -115,6 +118,19 @@ class NestedMultipartIntegrationTest {
         public void setFiles(MultipartFile[] files) { this.files = files; }
     }
 
+    public static class ArticleForm {
+        private String title;
+        private String tags;
+        private MultipartFile thumb;
+
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+        public String getTags() { return tags; }
+        public void setTags(String tags) { this.tags = tags; }
+        public MultipartFile getThumb() { return thumb; }
+        public void setThumb(MultipartFile thumb) { this.thumb = thumb; }
+    }
+
     // --- Test Controller ---
 
     @SpringBootApplication
@@ -184,6 +200,15 @@ class NestedMultipartIntegrationTest {
                 }
             }
             return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-json-merge")
+        ResponseEntity<Map<String, Object>> submitJsonMerge(@NestedMultipart ArticleForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "tags", form.getTags() != null ? form.getTags() : "",
+                    "hasThumb", form.getThumb() != null
+            ));
         }
     }
 
@@ -283,5 +308,49 @@ class NestedMultipartIntegrationTest {
                         .file(file1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindJsonPartFields() throws Exception {
+        MockMultipartFile jsonPart = new MockMultipartFile(
+                "form", "", "application/json",
+                "{\"title\":\"Hello World\",\"tags\":\"java,spring\"}".getBytes());
+
+        mockMvc.perform(multipart("/test-json-merge")
+                        .file(jsonPart))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Hello World"))
+                .andExpect(jsonPath("$.tags").value("java,spring"))
+                .andExpect(jsonPath("$.hasThumb").value(false));
+    }
+
+    @Test
+    void shouldMergeJsonPartWithFilePart() throws Exception {
+        MockMultipartFile jsonPart = new MockMultipartFile(
+                "form", "", "application/json",
+                "{\"title\":\"Hello World\",\"tags\":\"java,spring\"}".getBytes());
+        MockMultipartFile thumb = new MockMultipartFile(
+                "form.thumb", "thumb.png", "image/png", "fake-image".getBytes());
+
+        mockMvc.perform(multipart("/test-json-merge")
+                        .file(jsonPart)
+                        .file(thumb))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Hello World"))
+                .andExpect(jsonPath("$.tags").value("java,spring"))
+                .andExpect(jsonPath("$.hasThumb").value(true));
+    }
+
+    @Test
+    void shouldThrowConflictWhenFieldInBothJsonAndTextParam() {
+        MockMultipartFile jsonPart = new MockMultipartFile(
+                "form", "", "application/json",
+                "{\"title\":\"From JSON\"}".getBytes());
+
+        assertThrows(ServletException.class, () -> {
+            mockMvc.perform(multipart("/test-json-merge")
+                    .file(jsonPart)
+                    .param("form.title", "From text"));
+        });
     }
 }
