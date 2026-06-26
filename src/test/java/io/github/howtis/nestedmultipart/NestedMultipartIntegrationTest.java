@@ -18,6 +18,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -148,6 +150,64 @@ class NestedMultipartIntegrationTest {
         public void setThumb(MultipartFile thumb) { this.thumb = thumb; }
     }
 
+    public static class OptionalFileForm {
+        private Optional<MultipartFile> avatar;
+        private Optional<MultipartFile> thumbnail;
+
+        public Optional<MultipartFile> getAvatar() { return avatar; }
+        public void setAvatar(Optional<MultipartFile> avatar) { this.avatar = avatar; }
+        public Optional<MultipartFile> getThumbnail() { return thumbnail; }
+        public void setThumbnail(Optional<MultipartFile> thumbnail) { this.thumbnail = thumbnail; }
+    }
+
+    public static class SubItem {
+        private MultipartFile file;
+
+        public MultipartFile getFile() { return file; }
+        public void setFile(MultipartFile file) { this.file = file; }
+    }
+
+    public static class ListItem {
+        private List<SubItem> subItems;
+
+        public List<SubItem> getSubItems() { return subItems; }
+        public void setSubItems(List<SubItem> subItems) { this.subItems = subItems; }
+    }
+
+    public static class NestedListForm {
+        private List<ListItem> items;
+
+        public List<ListItem> getItems() { return items; }
+        public void setItems(List<ListItem> items) { this.items = items; }
+    }
+
+    public static class ArrayAttachment {
+        private MultipartFile file;
+        private String name;
+
+        public MultipartFile getFile() { return file; }
+        public void setFile(MultipartFile file) { this.file = file; }
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+    }
+
+    public static class ArrayAttachmentForm {
+        private ArrayAttachment[] attachments;
+
+        public ArrayAttachment[] getAttachments() { return attachments; }
+        public void setAttachments(ArrayAttachment[] attachments) { this.attachments = attachments; }
+    }
+
+    public static class MultiNestedForm {
+        private A a;
+        private Attachment attachment;
+
+        public A getA() { return a; }
+        public void setA(A a) { this.a = a; }
+        public Attachment getAttachment() { return attachment; }
+        public void setAttachment(Attachment attachment) { this.attachment = attachment; }
+    }
+
     // --- Test Controller ---
 
     @SpringBootApplication
@@ -244,6 +304,63 @@ class NestedMultipartIntegrationTest {
                     "tags", form.getTags() != null ? form.getTags() : "",
                     "hasThumb", form.getThumb() != null
             ));
+        }
+
+        @PostMapping("/test-optional")
+        ResponseEntity<Map<String, Object>> submitOptional(@NestedMultipart OptionalFileForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "hasAvatar", form.getAvatar() != null && form.getAvatar().isPresent(),
+                    "hasThumbnail", form.getThumbnail() != null && form.getThumbnail().isPresent()
+            ));
+        }
+
+        @PostMapping("/test-nested-list")
+        ResponseEntity<Map<String, Object>> submitNestedList(@NestedMultipart NestedListForm form) {
+            int fileCount = 0;
+            if (form.getItems() != null) {
+                for (ListItem item : form.getItems()) {
+                    if (item != null && item.getSubItems() != null) {
+                        for (SubItem sub : item.getSubItems()) {
+                            if (sub != null && sub.getFile() != null) {
+                                fileCount++;
+                            }
+                        }
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-array-dto")
+        ResponseEntity<Map<String, Object>> submitArrayDto(@NestedMultipart ArrayAttachmentForm form) {
+            int fileCount = 0;
+            if (form.getAttachments() != null) {
+                for (ArrayAttachment a : form.getAttachments()) {
+                    if (a != null && a.getFile() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-custom-prefix")
+        ResponseEntity<Map<String, Object>> submitCustomPrefix(@NestedMultipart("data") PostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-multi-nested")
+        ResponseEntity<Map<String, Object>> submitMultiNested(@NestedMultipart MultiNestedForm form) {
+            boolean file1 = form.getA() != null
+                    && form.getA().getB() != null
+                    && form.getA().getB().getC() != null
+                    && form.getA().getB().getC().getFile() != null;
+            boolean file2 = form.getAttachment() != null
+                    && form.getAttachment().getFile() != null;
+            return ResponseEntity.ok(Map.of("fileCount", (file1 ? 1 : 0) + (file2 ? 1 : 0)));
         }
     }
 
@@ -414,5 +531,119 @@ class NestedMultipartIntegrationTest {
                     .file(jsonPart)
                     .param("form.title", "From text"));
         });
+    }
+
+    // --- New tests ---
+
+    @Test
+    void shouldBindOptionalWithFilePresent() throws Exception {
+        MockMultipartFile avatar = new MockMultipartFile(
+                "form.avatar", "avatar.png", "image/png", "a".getBytes());
+
+        mockMvc.perform(multipart("/test-optional")
+                        .file(avatar))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasAvatar").value(true))
+                .andExpect(jsonPath("$.hasThumbnail").value(false));
+    }
+
+    @Test
+    void shouldBindOptionalBothPresentAndAbsent() throws Exception {
+        MockMultipartFile avatar = new MockMultipartFile(
+                "form.avatar", "avatar.png", "image/png", "a".getBytes());
+        MockMultipartFile thumb = new MockMultipartFile(
+                "form.thumbnail", "thumb.png", "image/png", "t".getBytes());
+
+        mockMvc.perform(multipart("/test-optional")
+                        .file(avatar)
+                        .file(thumb))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasAvatar").value(true))
+                .andExpect(jsonPath("$.hasThumbnail").value(true));
+    }
+
+    @Test
+    void shouldBindNestedListWithinList() throws Exception {
+        MockMultipartFile file00 = new MockMultipartFile(
+                "form.items[0].subItems[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file01 = new MockMultipartFile(
+                "form.items[0].subItems[1].file", "b.txt", "text/plain", "b".getBytes());
+        MockMultipartFile file10 = new MockMultipartFile(
+                "form.items[1].subItems[0].file", "c.txt", "text/plain", "c".getBytes());
+
+        mockMvc.perform(multipart("/test-nested-list")
+                        .file(file00)
+                        .file(file01)
+                        .file(file10))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(3));
+    }
+
+    @Test
+    void shouldHandleDiscontinuousListIndices() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.items[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file2 = new MockMultipartFile(
+                "form.items[2].file", "c.txt", "text/plain", "c".getBytes());
+
+        mockMvc.perform(multipart("/test-list")
+                        .file(file0)
+                        .file(file2)
+                        .param("form.items[0].description", "First")
+                        .param("form.items[2].description", "Third"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindArrayOfNestedDtos() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.attachments[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.attachments[1].file", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-array-dto")
+                        .file(file0)
+                        .file(file1)
+                        .param("form.attachments[0].name", "Doc A")
+                        .param("form.attachments[1].name", "Doc B"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindWithCustomAnnotationPrefix() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "data.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-custom-prefix")
+                        .file(file)
+                        .param("data.title", "Custom"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Custom"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldHandleNoMatchingFilesGracefully() throws Exception {
+        mockMvc.perform(multipart("/test-2depth")
+                        .param("form.title", "No File"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("No File"))
+                .andExpect(jsonPath("$.hasFile").value(false));
+    }
+
+    @Test
+    void shouldBindMultipleNestedDtoFields() throws Exception {
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.a.b.c.file", "deep.txt", "text/plain", "deep".getBytes());
+        MockMultipartFile file2 = new MockMultipartFile(
+                "form.attachment.file", "attach.txt", "text/plain", "attach".getBytes());
+
+        mockMvc.perform(multipart("/test-multi-nested")
+                        .file(file1)
+                        .file(file2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
     }
 }
