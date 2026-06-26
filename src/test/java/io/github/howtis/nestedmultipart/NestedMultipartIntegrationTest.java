@@ -118,6 +118,23 @@ class NestedMultipartIntegrationTest {
         public void setFiles(MultipartFile[] files) { this.files = files; }
     }
 
+    public static class MapForm {
+        private Map<String, MultipartFile> documents;
+        private String title;
+
+        public Map<String, MultipartFile> getDocuments() { return documents; }
+        public void setDocuments(Map<String, MultipartFile> documents) { this.documents = documents; }
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+    }
+
+    public static class MetadataForm {
+        private Map<String, String> metadata;
+
+        public Map<String, String> getMetadata() { return metadata; }
+        public void setMetadata(Map<String, String> metadata) { this.metadata = metadata; }
+    }
+
     public static class ArticleForm {
         private String title;
         private String tags;
@@ -200,6 +217,24 @@ class NestedMultipartIntegrationTest {
                 }
             }
             return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-map")
+        ResponseEntity<Map<String, Object>> submitMap(@NestedMultipart MapForm form) {
+            int fileCount = 0;
+            if (form.getDocuments() != null) {
+                fileCount = form.getDocuments().size();
+            }
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "fileCount", fileCount
+            ));
+        }
+
+        @PostMapping("/test-map-text")
+        ResponseEntity<Map<String, Object>> submitMapText(@NestedMultipart MetadataForm form) {
+            int size = form.getMetadata() != null ? form.getMetadata().size() : 0;
+            return ResponseEntity.ok(Map.of("size", size));
         }
 
         @PostMapping("/test-json-merge")
@@ -339,6 +374,33 @@ class NestedMultipartIntegrationTest {
                 .andExpect(jsonPath("$.title").value("Hello World"))
                 .andExpect(jsonPath("$.tags").value("java,spring"))
                 .andExpect(jsonPath("$.hasThumb").value(true));
+    }
+
+    @Test
+    void shouldBindMapWithMultipleKeysAndTextField() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.documents[contract]", "contract.pdf",
+                "application/pdf", "c".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.documents[id]", "id.jpg",
+                "image/jpeg", "i".getBytes());
+
+        mockMvc.perform(multipart("/test-map")
+                        .file(file0)
+                        .file(file1)
+                        .param("form.title", "My Form"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("My Form"))
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindMapOfStringToStringViaPass1() throws Exception {
+        mockMvc.perform(multipart("/test-map-text")
+                        .param("form.metadata[key1]", "value1")
+                        .param("form.metadata[key2]", "value2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(2));
     }
 
     @Test

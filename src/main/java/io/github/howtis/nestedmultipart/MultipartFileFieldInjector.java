@@ -13,8 +13,10 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -107,6 +109,9 @@ public class MultipartFileFieldInjector {
                 if (shouldTraverse(componentType)) {
                     handleArray(target, field, request, tracker, visited);
                 }
+            } else if (Map.class.isAssignableFrom(fieldType)
+                    && isMapOfMultipartFile(field)) {
+                handleMapOfMultipartFile(target, field, request, tracker);
             } else if (shouldTraverse(fieldType)) {
                 Object fieldValue = ReflectionUtils.getField(field, target);
                 if (fieldValue == null) {
@@ -144,6 +149,61 @@ public class MultipartFileFieldInjector {
             return false;
         }
         return true;
+    }
+
+    private boolean isMapOfMultipartFile(Field field) {
+        Type genericType = field.getGenericType();
+        if (genericType instanceof ParameterizedType pt) {
+            Type[] args = pt.getActualTypeArguments();
+            if (args.length == 2 && args[0] == String.class
+                    && args[1] instanceof Class<?> c) {
+                return MultipartFile.class.isAssignableFrom(c);
+            }
+        }
+        return false;
+    }
+
+    private void handleMapOfMultipartFile(Object target, Field field,
+                                           MultipartRequest request, PathTracker tracker) {
+        ReflectionUtils.makeAccessible(field);
+        @SuppressWarnings("unchecked")
+        Map<String, MultipartFile> map =
+                (Map<String, MultipartFile>) ReflectionUtils.getField(field, target);
+        if (map == null) {
+            map = new LinkedHashMap<>();
+            ReflectionUtils.setField(field, target, map);
+        }
+
+        String prefix = resolveDotPath(tracker, field.getName());
+        Set<String> keys = discoverKeys(prefix, request);
+
+        for (String key : keys) {
+            String partName = prefix + "[" + key + "]";
+            MultipartFile file = request.getFile(partName);
+            if (file != null) {
+                map.put(key, file);
+            }
+        }
+    }
+
+    private Set<String> discoverKeys(String prefix, MultipartRequest request) {
+        Set<String> keys = new LinkedHashSet<>();
+        String pattern = prefix + "[";
+        Iterator<String> fileNames = request.getFileNames();
+        while (fileNames.hasNext()) {
+            String name = fileNames.next();
+            if (name.startsWith(pattern)) {
+                int start = pattern.length();
+                int end = name.indexOf(']', start);
+                if (end > start) {
+                    String key = name.substring(start, end);
+                    if (!key.matches("\\d+")) {
+                        keys.add(key);
+                    }
+                }
+            }
+        }
+        return keys;
     }
 
     private boolean isSimpleWrapper(Class<?> type) {

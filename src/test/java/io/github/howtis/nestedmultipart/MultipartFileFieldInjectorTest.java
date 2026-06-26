@@ -7,8 +7,10 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartRequest;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -135,6 +137,14 @@ class MultipartFileFieldInjectorTest {
 
         public Optional<MultipartFile> getAvatar() { return avatar; }
         public Optional<MultipartFile> getThumbnail() { return thumbnail; }
+    }
+
+    // --- Map DTOs ---
+
+    public static class MapForm {
+        private Map<String, MultipartFile> documents;
+
+        public Map<String, MultipartFile> getDocuments() { return documents; }
     }
 
     // --- Circular reference DTOs ---
@@ -471,6 +481,65 @@ class MultipartFileFieldInjectorTest {
         injector.inject(form, request, tracker);
 
         assertThat(form.getAvatar()).isEmpty();
+    }
+
+    @Test
+    void shouldBindMapWithSingleKey() {
+        MockMultipartHttpServletRequest request = new MockMultipartHttpServletRequest();
+        request.addFile(new MockMultipartFile(
+                "form.documents[contract]", "contract.pdf",
+                "application/pdf", "content".getBytes()));
+
+        MapForm form = new MapForm();
+
+        PathTracker tracker = new PathTracker();
+        tracker.push("form");
+        injector.inject(form, request, tracker);
+
+        assertThat(form.getDocuments()).isNotNull();
+        assertThat(form.getDocuments()).hasSize(1);
+        assertThat(form.getDocuments()).containsKey("contract");
+        assertThat(form.getDocuments().get("contract").getOriginalFilename())
+                .isEqualTo("contract.pdf");
+    }
+
+    @Test
+    void shouldBindMapWithMultipleKeys() {
+        MockMultipartHttpServletRequest request = new MockMultipartHttpServletRequest();
+        request.addFile(new MockMultipartFile(
+                "form.documents[contract]", "contract.pdf",
+                "application/pdf", "c".getBytes()));
+        request.addFile(new MockMultipartFile(
+                "form.documents[id]", "id.jpg",
+                "image/jpeg", "i".getBytes()));
+
+        MapForm form = new MapForm();
+
+        PathTracker tracker = new PathTracker();
+        tracker.push("form");
+        injector.inject(form, request, tracker);
+
+        assertThat(form.getDocuments()).isNotNull();
+        assertThat(form.getDocuments()).hasSize(2);
+        assertThat(form.getDocuments()).containsKeys("contract", "id");
+        assertThat(form.getDocuments().get("contract").getOriginalFilename())
+                .isEqualTo("contract.pdf");
+        assertThat(form.getDocuments().get("id").getOriginalFilename())
+                .isEqualTo("id.jpg");
+    }
+
+    @Test
+    void shouldBindEmptyMapWhenNoFiles() {
+        MockMultipartHttpServletRequest request = new MockMultipartHttpServletRequest();
+
+        MapForm form = new MapForm();
+
+        PathTracker tracker = new PathTracker();
+        tracker.push("form");
+        injector.inject(form, request, tracker);
+
+        assertThat(form.getDocuments()).isNotNull();
+        assertThat(form.getDocuments()).isEmpty();
     }
 
     @Test
