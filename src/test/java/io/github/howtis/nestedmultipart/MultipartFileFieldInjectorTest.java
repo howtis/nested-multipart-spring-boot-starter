@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MultipartFileFieldInjectorTest {
 
-    private final MultipartFileFieldInjector injector = new MultipartFileFieldInjector();
+    private final ServletMultipartFileFieldInjector injector = new ServletMultipartFileFieldInjector();
 
     // --- 2-depth DTOs ---
 

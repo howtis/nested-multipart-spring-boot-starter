@@ -1,1 +1,2 @@
 io.github.howtis.nestedmultipart.NestedMultipartAutoConfiguration
+io.github.howtis.nestedmultipart.ReactiveNestedMultipartAutoConfiguration

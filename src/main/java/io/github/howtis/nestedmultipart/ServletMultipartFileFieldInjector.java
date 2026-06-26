@@ -30,7 +30,7 @@ import java.util.Set;
  * {@code String} fields are skipped, they are expected to have been bound already
  * by {@code ServletRequestDataBinder}.</p>
  */
-public class MultipartFileFieldInjector {
+public class ServletMultipartFileFieldInjector {
 
     private static final Set<Class<?>> SKIP_TYPES = Set.of(
             String.class

@@ -12,7 +12,7 @@ class NestedMultipartArgumentResolverTest {
 
     @Test
     void shouldIncludeFieldPathInConvertStringValueError() throws Exception {
-        Method method = NestedMultipartArgumentResolver.class
+        Method method = NestedMultipartCore.class
                 .getDeclaredMethod("convertStringValue", String.class, Class.class, String.class);
         method.setAccessible(true);
 
@@ -29,7 +29,7 @@ class NestedMultipartArgumentResolverTest {
 
     @Test
     void shouldIncludeFieldPathInConvertStringValueErrorForLong() throws Exception {
-        Method method = NestedMultipartArgumentResolver.class
+        Method method = NestedMultipartCore.class
                 .getDeclaredMethod("convertStringValue", String.class, Class.class, String.class);
         method.setAccessible(true);
 
@@ -46,7 +46,7 @@ class NestedMultipartArgumentResolverTest {
 
     @Test
     void shouldNotThrowForValidIntegerConversion() throws Exception {
-        Method method = NestedMultipartArgumentResolver.class
+        Method method = NestedMultipartCore.class
                 .getDeclaredMethod("convertStringValue", String.class, Class.class, String.class);
         method.setAccessible(true);
 
@@ -57,7 +57,7 @@ class NestedMultipartArgumentResolverTest {
 
     @Test
     void shouldNotThrowForStringConversion() throws Exception {
-        Method method = NestedMultipartArgumentResolver.class
+        Method method = NestedMultipartCore.class
                 .getDeclaredMethod("convertStringValue", String.class, Class.class, String.class);
         method.setAccessible(true);
 

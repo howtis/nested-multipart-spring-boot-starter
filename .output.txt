@@ -1,0 +1,339 @@
+Command finished with exit code 0.
+Command output:
+---
+title: Nested Multipart Spring Boot Library
+date: 2026-06-26
+tags:
+  - spring-boot
+  - multipart
+  - library
+  - project/planning
+aliases:
+  - Nested Multipart Library
+status: planning
+project: nested-multipart-spring-boot-starter
+---
+
+# Nested Multipart Spring Boot Library — Planning Document
+
+> Last modified: 2026-06-26 | Project: `nested-multipart-spring-boot-starter`
+> Related: [[Sessions/2026-06-26 - nested-multipart-library|Session]] | [[Tasks/active|Active Tasks]] | [[Tasks/completed|Completed Tasks]]
+
+---
+
+## 1. Project Overview
+
+### 1.1 Problem Definition
+
+> [!bug] Problem
+> When mapping `multipart/form-data` requests to nested DTOs in Spring Boot, Spring's default `DataBinder` does not automatically bind `MultipartFile` fields located inside nested objects.
+
+Flat (1-depth) DTOs bind without issues, but nested DTOs like the following fail:
+
+```java
+public class PostForm {
+    private String title;            // ✅ auto-bound
+    private Attachment attachment;   // ❌ attachment.file is null
+}
+public class Attachment {
+    private String description;      // ✅ auto-bound
+    private MultipartFile file;      // ❌ null — Spring does not inject
+}
+```
+
+### 1.2 Solution Summary
+
+> [!tip] Solution
+> Implemented using Spring's `HandlerMethodArgumentResolver` extension point with a **Two-Pass binding** approach.
+
+- **Pass 1**: Spring `DataBinder` binds text fields as usual (including nested)
+- **Pass 2**: Recursively traverse DTO via Reflection to supplement `MultipartFile` field injection
+
+### 1.3 Goal
+
+> [!abstract] Goal
+> A zero-config starter library: add a single dependency to a Spring Boot project and nested `MultipartFile` binding works automatically.
+
+---
+
+## 2. Design Direction
+
+### 2.1 Two-Pass Binding (Adopted)
+
+| Step | Action | Owner |
+|------|--------|-------|
+| 1st binding | `ServletRequestDataBinder` fills all text/primitive fields (Spring default) | Spring |
+| Recursive traversal | DFS traversal of DTO tree via Reflection | Library |
+| File injection | `((MultipartRequest) request).getFile(dotPath)` injects into `MultipartFile` fields | Library |
+
+> [!info] Rationale
+> - Leverages Spring's 1st binding result as-is → no need to reimplement text binding
+> - No conflict with Spring default behavior (complementary approach)
+> - Applied via AutoConfiguration, so zero user code changes
+
+### 2.2 Key Implementation Points
+
+- `HandlerMethodArgumentResolver` implementation → `resolveArgument()` entry point
+- Pass 1 binding: Use `ServletRequestDataBinder` as-is
+- Pass 2 binding: Reflection-based recursive traverser (`MultipartFileFieldInjector`)
+- Path tracking: Accumulate dot-path from root to current field (`items[0].file`)
+- Collection handling: `List`, `Set`, array `MultipartFile` fields also injected via index-based paths
+
+### 2.3 Tech Stack
+
+| Item | Choice |
+|------|--------|
+| Language | Java 17+ |
+| Framework | Spring Boot 3.x |
+| Build | Gradle (Kotlin DSL preferred) |
+| Reflection | Java Reflection API + Spring `ReflectionUtils` |
+| JSON processing | Jackson (Spring Boot default) |
+
+---
+
+## 3. Milestones & Implementation Phases
+
+### Phase 1 — Core Two-Pass Binding (MVP)
+
+> [!info] Phase 1
+> **Goal**: Minimum viable version where `MultipartFile` is correctly injected in non-flat nested DTOs.
+>
+> **Priority**: P0 (foundation for all features)
+
+#### Work Items
+
+| # | Task | Description |
+|---|------|-------------|
+| 1.1 | Project scaffolding | Gradle single module, Spring Boot Starter metadata |
+| 1.2 | `NestedMultipartArgumentResolver` | `HandlerMethodArgumentResolver` impl — Pass 1 binding + Pass 2 injection |
+| 1.3 | `MultipartFileFieldInjector` | Reflection-based recursive DFS traverser — detect and inject `MultipartFile` type fields |
+| 1.4 | `PathTracker` | Accumulate current traversal position as dot-path (`user.profile.avatar`) |
+| 1.5 | `NestedMultipartAutoConfiguration` | `@AutoConfiguration` + `WebMvcConfigurer.addArgumentResolvers()` registration |
+| 1.6 | `AutoConfiguration.imports` | Auto-configuration registration (Spring Boot 3.x) |
+| 1.7 | Basic integration tests | End-to-end tests with 2-depth and 3-depth nested DTOs |
+
+**Phase 1 Success Criteria**:
+- [ ] `form.title` → `String title` binding succeeds
+- [ ] `form.attachment.file` → `MultipartFile file` injection succeeds
+- [ ] 3+ depth nesting works
+- [ ] No conflict when mixed with `@RequestParam`
+
+---
+
+### Phase 2 — Collection Support
+
+> [!info] Phase 2
+> **Goal**: `MultipartFile` injection within nested collections like `List<Attachment>`.
+>
+> **Priority**: P0 (highest demand extension)
+> **Dependency**: Phase 1
+
+#### Work Items
+
+| # | Task | Description |
+|---|------|-------------|
+| 2.1 | `List<InnerForm>` traversal | Index-based path parsing (`items[0].file`, `items[1].file`) and auto-expand list size |
+| 2.2 | `List<MultipartFile>` direct binding | `request.getFiles(name)` → `List<MultipartFile>` conversion (including nested paths) |
+| 2.3 | Array support | `Attachment[]` handled with same logic |
+| 2.4 | `Set<InnerForm>` support | Order not required, index-based Set expansion |
+| 2.5 | Discontinuous index policy | [0], [3] request → null slots vs exception — configurable |
+
+**Phase 2 Success Criteria**:
+- [ ] `attachments[0].file` → `MultipartFile` injected into first element of `List<Attachment>`
+- [ ] Duplicate `images` field name sent → `List<MultipartFile>` conversion
+- [ ] Nested collection path (`items[0].attachments[1].file`) verified working
+
+---
+
+### Phase 3 — JSON Part Merge
+
+> [!info] Phase 3
+> **Goal**: Merge `application/json` parts and binary parts into a single DTO.
+>
+> **Priority**: P1 (common real-world case)
+> **Dependency**: Phase 1, Phase 2
+
+#### Work Items
+
+| # | Task | Description |
+|---|------|-------------|
+| 3.1 | JSON part detection | Identify `Content-Type: application/json` parts |
+| 3.2 | Jackson deserialization | Convert JSON part → DTO (preserving existing fields) |
+| 3.3 | MultipartFile merge | Merge JSON result + file injection result (only files overwritten) |
+| 3.4 | Conflict resolution strategy | Priority policy when same field name exists in JSON and form-data parts |
+
+**Phase 3 Success Criteria**:
+- [ ] JSON part `title`, `tags` fields correctly mapped to DTO
+- [ ] Binary part `thumb` field injected into same DTO
+- [ ] JSON fields not overwritten by MultipartFile injection
+
+---
+
+### Phase 4 — Map Support
+
+> [!info] Phase 4
+> **Goal**: Dynamic field binding for `Map<String, MultipartFile>`.
+>
+> **Priority**: P3 (niche case)
+> **Dependency**: Phase 1
+
+#### Work Items
+
+| # | Task | Description |
+|---|------|-------------|
+| 4.1 | Map key extraction | Parse `documents[key]` pattern from part names |
+| 4.2 | `Map<String, MultipartFile>` binding | Inject into Map as key-value pairs |
+| 4.3 | Depth limit | Only 1-level Map supported (nested Map not supported) |
+
+**Phase 4 Success Criteria**:
+- [ ] `documents[contract]` → `MultipartFile` injected into `Map` with `"contract"` key
+- [ ] `metadata[key]` → `Map<String, String>` text binding (Spring default)
+
+---
+
+## 4. Implementation Order & Dependency Graph
+
+```mermaid
+graph TD
+    P1[Phase 1 - Core MVP] --> P2[Phase 2 - Collections]
+    P2 --> P3[Phase 3 - JSON Merge]
+    P2 --> P4[Phase 4 - Map]
+```
+
+- **Phase 1** is a prerequisite for all subsequent phases
+- **Phase 2** extends Phase 1 with collection handling, recommended to proceed immediately after Phase 1 completion
+
+---
+
+## 5. Feature Specifications (Reference)
+
+### 5.1 MultipartFile in Collections
+
+```java
+public class PostForm {
+    private String title;
+    private List<Attachment> attachments;
+}
+public class Attachment {
+    private String description;
+    private MultipartFile file;
+}
+```
+
+```
+Content-Disposition: form-data; name="attachments[0].description"
+Image description
+Content-Disposition: form-data; name="attachments[0].file"; filename="img1.png"
+<binary>
+Content-Disposition: form-data; name="attachments[1].description"
+Document description
+Content-Disposition: form-data; name="attachments[1].file"; filename="doc.pdf"
+<binary>
+```
+
+> [!info] Processing logic
+> Parse index from part name → auto-expand list size → create nested object at each index, then inject `MultipartFile`
+
+> [!warning] Open decision
+> Whether to allow discontinuous indices (`[0]`, `[3]`) → default: "sequential indices only, exception on discontinuity"
+
+### 5.2 Single Field Multiple Files
+
+```java
+public class GalleryForm {
+    private String title;
+    private List<MultipartFile> images;
+}
+```
+
+```
+Content-Disposition: form-data; name="images"; filename="img1.png"
+Content-Disposition: form-data; name="images"; filename="img2.png"
+```
+
+> [!info] Processing logic
+> `MultipartRequest.getFiles(name)` → `List<MultipartFile>` conversion. Same for nested paths (`inner.images`).
+
+### 5.3 JSON Part Merge
+
+```java
+public class ArticleForm {
+    private String title;        // from JSON part
+    private List<String> tags;   // from JSON part
+    private MultipartFile thumb; // from binary part
+}
+```
+
+```
+Content-Type: multipart/form-data
+------boundary
+Content-Disposition: form-data; name="metadata"
+Content-Type: application/json
+{"title": "Hello", "tags": ["news", "tech"]}
+------boundary
+Content-Disposition: form-data; name="thumb"; filename="thumb.png"
+Content-Type: image/png
+<binary>
+```
+
+> [!info] Processing logic
+> 1. Detect `Content-Type: application/json` parts → Jackson deserialization → populate DTO
+> 2. Remaining binary parts → recursive traversal → inject `MultipartFile` fields
+> 3. Merge both results (preserve JSON fields, only `MultipartFile` overwritten)
+
+### 5.4 Map Support
+
+```java
+public class DynamicForm {
+    private Map<String, MultipartFile> documents;
+    private Map<String, String> metadata;
+}
+```
+
+```
+Content-Disposition: form-data; name="documents[contract]"; filename="c.pdf"
+Content-Disposition: form-data; name="documents[invoice]"; filename="i.pdf"
+```
+
+> [!warning] Limitation
+> Only 1-depth Map supported (nested Map not supported).
+
+---
+
+## 6. Technical Decisions (Open Issues)
+
+| # | Decision | Options | Recommended | Status |
+|---|----------|---------|-------------|--------|
+| D1 | Discontinuous index policy | a) throw exception b) null padding | b — flexibility | #todo/undecided |
+| D2 | JSON merge conflict priority | a) JSON wins b) form-data wins c) exception | b — pragmatic | #todo/undecided |
+| D3 | @RequestPart coexistence strategy | a) @RequestPart priority b) always custom resolver first | a — Spring compatibility | #todo/undecided |
+| D4 | Optional<MultipartFile> support | Whether to support | Support — null-safe | #todo/undecided |
+| D5 | Kotlin data class support | Java Reflection sufficient vs KCallable | Java Reflection first | #todo/undecided |
+| D6 | Gradle vs Maven | Single module vs multi-module | Gradle single module | #todo/undecided |
+| D7 | Pass 1 binding failure strategy | a) proceed to Pass 2 b) immediate exception | b — Spring default behavior | #todo/decided |
+| D8 | @Valid/@Validated validation timing | a) validate after Pass 2 b) skip MultipartFile field validation | b — not library's concern | #todo/decided |
+| D9 | Parts without Content-Type | a) treat as text b) ignore c) configurable | b — simple | #todo/decided |
+
+---
+
+## 7. Risk Analysis
+
+> [!warning] Risk Analysis
+
+| Risk | Impact | Likelihood | Mitigation |
+|------|--------|------------|----------------------------------------|
+| Spring Boot version compatibility | Non-functional if internal APIs change | Medium | Target Spring Boot 3.x LTS, test multiple versions in CI |
+| Jackson mismatch | Conflict during JSON deserialization + form-data merge | Medium | Document explicit merge strategy in Phase 3 |
+| Circular references | Infinite loop in DFS recursion on circular DTOs | Low | Track visited nodes with `IdentityHashMap`, throw exception on cycle detection |
+| Conflict with other ArgumentResolvers | Priority issues with existing resolvers like @RequestPart | Medium | after/before ordering control, documentation |
+| Insufficient generality | Missed edge cases | High | Secure coverage with Phases 1-4, community feedback |
+
+---
+
+## 8. Success Criteria (Project-wide)
+
+- [ ] 1. **Zero-config**: Works with just dependency addition (AutoConfiguration)
+- [ ] 2. **Nested depth >= 3**: Successful `MultipartFile` binding at 3+ depth nesting
+- [ ] 3. **Collection support**: `MultipartFile` injection in `List`, `Set`, arrays
+- [ ] 4. **Backward compatible**: No conflict with existing Spring `@RequestParam`, `@RequestPart`
+- [ ] 5. **Spring Boot 3.x**: Supports all minor versions from 3.0+
