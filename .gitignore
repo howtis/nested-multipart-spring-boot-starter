@@ -1,9 +1,9 @@
 .gradle/
 build/
-!gradle/wrapper/gradle-wrapper.jar
 *.class
 *.jar
 *.war
+!gradle/wrapper/gradle-wrapper.jar
 *.log
 *.lock
 .idea/
