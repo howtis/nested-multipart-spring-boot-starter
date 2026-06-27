@@ -54,19 +54,20 @@ public class ServletNestedMultipartArgumentResolver implements HandlerMethodArgu
                                    NativeWebRequest webRequest,
                                    WebDataBinderFactory binderFactory) throws Exception {
         Class<?> paramType = parameter.getParameterType();
-        if (paramType.isRecord()) {
-            return resolveRecordArgument(parameter, webRequest);
+        if (paramType.isRecord() || NestedMultipartCore.isKotlinDataClass(paramType)) {
+            return resolveConstructiveArgument(parameter, webRequest);
         }
         return resolveRegularArgument(parameter, webRequest);
     }
 
     /**
-     * Constructive binding for records: collects all request values and builds
-     * the record tree bottom-up, since records cannot be mutated after construction.
+     * Constructive binding for records and Kotlin data classes: collects all
+     * request values and builds the object tree bottom-up, since these types
+     * cannot be mutated after construction.
      */
-    private Object resolveRecordArgument(MethodParameter parameter,
-                                          NativeWebRequest webRequest) throws Exception {
-        Class<?> recordType = parameter.getParameterType();
+    private Object resolveConstructiveArgument(MethodParameter parameter,
+                                                NativeWebRequest webRequest) throws Exception {
+        Class<?> targetType = parameter.getParameterType();
         ServletRequest servletRequest = webRequest.getNativeRequest(ServletRequest.class);
         if (servletRequest == null) {
             throw new IllegalStateException(
@@ -79,7 +80,7 @@ public class ServletNestedMultipartArgumentResolver implements HandlerMethodArgu
         // relative to the parameter prefix, e.g. "title", "attachment.file", etc.
         Map<String, Object> valueMap = collectRequestValues(servletRequest, paramName);
 
-        return NestedMultipartCore.constructRecord(recordType, "", valueMap, paramName, MultipartFile.class);
+        return NestedMultipartCore.construct(targetType, "", valueMap, paramName, MultipartFile.class);
     }
 
     /**

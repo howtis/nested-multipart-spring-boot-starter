@@ -501,6 +501,118 @@ class ReactiveNestedMultipartIntegrationTest {
                     "hasFile", form.attachment() != null && form.attachment().file() != null
             ));
         }
+
+        // --- Kotlin data class endpoints ---
+
+        @PostMapping("/test-data-flat")
+        ResponseEntity<Map<String, Object>> submitDataFlat(@NestedMultipart ReactiveDataPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-data-2depth")
+        ResponseEntity<Map<String, Object>> submitData2Depth(@NestedMultipart ReactiveDataPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "description", form.getAttachment() != null && form.getAttachment().getDescription() != null
+                            ? form.getAttachment().getDescription() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-data-3depth")
+        ResponseEntity<Map<String, Object>> submitData3Depth(@NestedMultipart ReactiveDataA a) {
+            boolean hasFile = a.getB() != null
+                    && a.getB().getC() != null
+                    && a.getB().getC().getFile() != null;
+            return ResponseEntity.ok(Map.of("hasFile", hasFile));
+        }
+
+        @PostMapping("/test-data-list")
+        ResponseEntity<Map<String, Object>> submitDataItemList(@NestedMultipart ReactiveDataItemListForm form) {
+            int fileCount = 0;
+            if (form.getItems() != null) {
+                for (ReactiveDataItem item : form.getItems()) {
+                    if (item != null && item.getFile() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-set")
+        ResponseEntity<Map<String, Object>> submitDataSet(@NestedMultipart ReactiveDataSetItemForm form) {
+            int fileCount = 0;
+            if (form.getItems() != null) {
+                for (ReactiveDataSetItem item : form.getItems()) {
+                    if (item != null && item.getFile() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-multifile-list")
+        ResponseEntity<Map<String, Object>> submitDataMultiFileList(@NestedMultipart ReactiveDataMultiFileForm form) {
+            int fileCount = form.getImages() != null ? form.getImages().size() : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-multifile-array")
+        ResponseEntity<Map<String, Object>> submitDataMultiFileArray(@NestedMultipart ReactiveDataMultiFileArrayForm form) {
+            int fileCount = form.getFiles() != null ? form.getFiles().length : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-map")
+        ResponseEntity<Map<String, Object>> submitDataMap(@NestedMultipart ReactiveDataMapForm form) {
+            int fileCount = form.getDocuments() != null ? form.getDocuments().size() : 0;
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "fileCount", fileCount
+            ));
+        }
+
+        @PostMapping("/test-data-optional")
+        ResponseEntity<Map<String, Object>> submitDataOptional(@NestedMultipart ReactiveDataOptionalFileForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "hasAvatar", form.getAvatar() != null && form.getAvatar().isPresent(),
+                    "hasThumbnail", form.getThumbnail() != null && form.getThumbnail().isPresent()
+            ));
+        }
+
+        @PostMapping("/test-data-json-merge")
+        ResponseEntity<Map<String, Object>> submitDataJsonMerge(@NestedMultipart ReactiveDataArticleForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "tags", form.getTags() != null ? form.getTags() : "",
+                    "hasThumb", form.getThumb() != null
+            ));
+        }
+
+        @PostMapping("/test-data-custom-prefix")
+        ResponseEntity<Map<String, Object>> submitDataCustomPrefix(
+                @NestedMultipart("data") ReactiveDataPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-data-with-requestparam")
+        ResponseEntity<Map<String, Object>> submitDataWithRequestParam(
+                @NestedMultipart ReactiveDataPostForm form,
+                @RequestParam("tag") String tag) {
+            String title = form.getTitle() != null ? form.getTitle() : "";
+            return ResponseEntity.ok(Map.of(
+                    "title", title + ":" + tag,
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
     }
 
     // --- Helper methods ---
@@ -510,6 +622,15 @@ class ReactiveNestedMultipartIntegrationTest {
             @Override
             public String getFilename() {
                 return filename;
+            }
+        };
+    }
+
+    private static ByteArrayResource jsonResource(String json) {
+        return new ByteArrayResource(json.getBytes()) {
+            @Override
+            public String getFilename() {
+                return "blob";
             }
         };
     }
@@ -940,6 +1061,200 @@ class ReactiveNestedMultipartIntegrationTest {
     @Test
     void shouldHandleNoMatchingFilesForRecord() {
         client.post().uri("/test-record-flat")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "No File"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("No File")
+                .jsonPath("$.hasFile").isEqualTo(false);
+    }
+
+    // --- Kotlin data class tests ---
+
+    @Test
+    void shouldBindDataClassFlat() {
+        client.post().uri("/test-data-flat")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "Data Post")
+                        .with("form.attachment.file", fileResource("test.txt", "hello".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Data Post")
+                .jsonPath("$.hasFile").isEqualTo(true);
+    }
+
+    @Test
+    void shouldBindDataClass2Depth() {
+        client.post().uri("/test-data-2depth")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "Data Post")
+                        .with("form.attachment.file", fileResource("test.txt", "hello".getBytes()))
+                        .with("form.attachment.description", "A file description"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Data Post")
+                .jsonPath("$.description").isEqualTo("A file description")
+                .jsonPath("$.hasFile").isEqualTo(true);
+    }
+
+    @Test
+    void shouldBindDataClass3Depth() {
+        client.post().uri("/test-data-3depth")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("a.b.c.file",
+                        fileResource("deep.txt", "deep".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.hasFile").isEqualTo(true);
+    }
+
+    @Test
+    void shouldBindDataClassListOfRecords() {
+        client.post().uri("/test-data-list")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.items[0].description", "First")
+                        .with("form.items[0].file", fileResource("a.txt", "a".getBytes()))
+                        .with("form.items[1].description", "Second")
+                        .with("form.items[1].file", fileResource("b.txt", "b".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.fileCount").isEqualTo(2);
+    }
+
+    @Test
+    void shouldBindDataClassSetOfRecords() {
+        client.post().uri("/test-data-set")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.items[0].file",
+                        fileResource("a.txt", "a".getBytes()))
+                        .with("form.items[1].file", fileResource("b.txt", "b".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.fileCount").isEqualTo(2);
+    }
+
+    @Test
+    void shouldBindDataClassListOfFilePart() {
+        client.post().uri("/test-data-multifile-list")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.images", fileResource("a.txt", "a".getBytes()))
+                        .with("form.images", fileResource("b.txt", "b".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.fileCount").isEqualTo(2);
+    }
+
+    @Test
+    void shouldBindDataClassFilePartArray() {
+        client.post().uri("/test-data-multifile-array")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.files", fileResource("a.txt", "a".getBytes()))
+                        .with("form.files", fileResource("b.txt", "b".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.fileCount").isEqualTo(2);
+    }
+
+    @Test
+    void shouldBindDataClassMapOfFilePart() {
+        client.post().uri("/test-data-map")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.documents[contract]",
+                        fileResource("contract.pdf", "c".getBytes()))
+                        .with("form.documents[id]", fileResource("id.jpg", "i".getBytes()))
+                        .with("form.title", "Data Map"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Data Map")
+                .jsonPath("$.fileCount").isEqualTo(2);
+    }
+
+    @Test
+    void shouldBindDataClassOptionalPresentAndAbsent() {
+        client.post().uri("/test-data-optional")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.avatar",
+                        fileResource("avatar.png", "a".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.hasAvatar").isEqualTo(true)
+                .jsonPath("$.hasThumbnail").isEqualTo(false);
+    }
+
+    @Test
+    void shouldBindDataClassJsonMerge() {
+        String json = "{\"title\":\"Hello Data\",\"tags\":\"kotlin,data\"}";
+        HttpHeaders jsonHeaders = new HttpHeaders();
+        jsonHeaders.setContentType(MediaType.APPLICATION_JSON);
+        client.post().uri("/test-data-json-merge")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form",
+                        new HttpEntity<>(jsonResource(json), jsonHeaders)))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Hello Data")
+                .jsonPath("$.tags").isEqualTo("kotlin,data")
+                .jsonPath("$.hasThumb").isEqualTo(false);
+    }
+
+    @Test
+    void shouldBindDataClassJsonMergeAndFilePart() {
+        String json = "{\"title\":\"Hello Data\",\"tags\":\"kotlin,data\"}";
+        HttpHeaders jsonHeaders = new HttpHeaders();
+        jsonHeaders.setContentType(MediaType.APPLICATION_JSON);
+        client.post().uri("/test-data-json-merge")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form",
+                        new HttpEntity<>(jsonResource(json), jsonHeaders))
+                        .with("form.thumb", fileResource("thumb.png", "fake-image".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Hello Data")
+                .jsonPath("$.tags").isEqualTo("kotlin,data")
+                .jsonPath("$.hasThumb").isEqualTo(true);
+    }
+
+    @Test
+    void shouldBindDataClassWithCustomPrefix() {
+        client.post().uri("/test-data-custom-prefix")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("data.title", "Custom")
+                        .with("data.attachment.file", fileResource("test.txt", "hello".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Custom")
+                .jsonPath("$.hasFile").isEqualTo(true);
+    }
+
+    @Test
+    void shouldCoexistDataClassWithRequestParam() {
+        client.post().uri("/test-data-with-requestparam?tag=important")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "My Post")
+                        .with("form.attachment.file", fileResource("test.txt", "hello".getBytes())))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("My Post:important")
+                .jsonPath("$.hasFile").isEqualTo(true);
+    }
+
+    @Test
+    void shouldHandleNoMatchingFilesForDataClass() {
+        client.post().uri("/test-data-flat")
                 .contentType(MediaType.MULTIPART_FORM_DATA)
                 .body(BodyInserters.fromMultipartData("form.title", "No File"))
                 .exchange()

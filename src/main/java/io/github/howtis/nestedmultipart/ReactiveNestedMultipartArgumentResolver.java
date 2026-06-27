@@ -53,8 +53,8 @@ public class ReactiveNestedMultipartArgumentResolver implements HandlerMethodArg
         return exchange.getMultipartData()
                 .flatMap(parts -> collectParts(parts, paramName))
                 .map(valueMap -> {
-                    if (paramType.isRecord()) {
-                        return NestedMultipartCore.constructRecord(
+                    if (paramType.isRecord() || NestedMultipartCore.isKotlinDataClass(paramType)) {
+                        return NestedMultipartCore.construct(
                                 paramType, "", valueMap, paramName, FilePart.class);
                     }
                     return resolveRegularBean(paramType, valueMap, paramName);

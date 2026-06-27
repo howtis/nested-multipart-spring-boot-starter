@@ -3,6 +3,8 @@ package io.github.howtis.nestedmultipart;
 import org.springframework.util.ReflectionUtils;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
@@ -29,6 +31,83 @@ public final class NestedMultipartCore {
     }
 
     /**
+     * Internal abstraction over {@link RecordComponent} and constructor parameters,
+     * allowing a single binding loop for both Java records and Kotlin data classes.
+     */
+    record ComponentInfo(
+            String name,
+            Class<?> type,
+            Type genericType,
+            boolean isRecordLike
+    ) {
+    }
+
+    // --- Kotlin data class detection ---
+
+    /**
+     * Detects Kotlin data classes using {@code @kotlin.Metadata} annotation plus a
+     * canonical-constructor heuristic: at least one declared constructor must have
+     * a parameter count matching the number of non-synthetic, non-static fields.
+     */
+    public static boolean isKotlinDataClass(Class<?> type) {
+        try {
+            @SuppressWarnings("unchecked")
+            Class<? extends java.lang.annotation.Annotation> metadataClass =
+                    (Class<? extends java.lang.annotation.Annotation>) Class.forName("kotlin.Metadata");
+            if (!type.isAnnotationPresent(metadataClass)) {
+                return false;
+            }
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+        int fieldCount = countNonSyntheticInstanceFields(type);
+        if (fieldCount == 0) {
+            return false;
+        }
+        for (Constructor<?> ctor : type.getDeclaredConstructors()) {
+            if (ctor.getParameterCount() == fieldCount) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns {@code true} if the type is a Java record or a Kotlin data class.
+     */
+    public static boolean isRecordLike(Class<?> type) {
+        return type.isRecord() || isKotlinDataClass(type);
+    }
+
+    // --- Unified constructive binding entry point ---
+
+    /**
+     * Constructs a record or Kotlin data class instance from the flat value map.
+     * This is the unified entry point that handles both Java records and
+     * Kotlin data classes.
+     *
+     * @param type the class to construct (record or Kotlin data class)
+     * @param pathPrefix the dot-path prefix for this object's fields
+     * @param valueMap the flat map of all request values
+     * @param paramName the top-level parameter name for error messages
+     * @param fileType the file type class for this web stack
+     */
+    public static Object construct(Class<?> type, String pathPrefix,
+                                   Map<String, Object> valueMap, String paramName,
+                                   Class<?> fileType) {
+        List<ComponentInfo> infos;
+        if (type.isRecord()) {
+            infos = recordComponentsToInfo(type.getRecordComponents());
+        } else if (isKotlinDataClass(type)) {
+            infos = constructorParamsToInfo(findCanonicalConstructor(type));
+        } else {
+            throw new IllegalArgumentException(
+                    "Type '" + type.getName() + "' is not a record or Kotlin data class");
+        }
+        return constructFromInfos(infos, type, pathPrefix, valueMap, paramName, fileType);
+    }
+
+    /**
      * Recursively constructs a record (or nested record) from the flat value map.
      *
      * @param type the record class to construct
@@ -40,33 +119,41 @@ public final class NestedMultipartCore {
     public static Object constructRecord(Class<?> type, String pathPrefix,
                                           Map<String, Object> valueMap, String paramName,
                                           Class<?> fileType) {
-        RecordComponent[] components = type.getRecordComponents();
-        Object[] args = new Object[components.length];
-        Class<?>[] paramTypes = new Class<?>[components.length];
+        List<ComponentInfo> infos = recordComponentsToInfo(type.getRecordComponents());
+        return constructFromInfos(infos, type, pathPrefix, valueMap, paramName, fileType);
+    }
 
-        for (int i = 0; i < components.length; i++) {
-            RecordComponent component = components[i];
-            Class<?> compType = component.getType();
+    // --- Internal: core binding loop ---
+
+    private static Object constructFromInfos(List<ComponentInfo> infos, Class<?> type,
+                                             String pathPrefix, Map<String, Object> valueMap,
+                                             String paramName, Class<?> fileType) {
+        Object[] args = new Object[infos.size()];
+        Class<?>[] paramTypes = new Class<?>[infos.size()];
+
+        for (int i = 0; i < infos.size(); i++) {
+            ComponentInfo info = infos.get(i);
+            Class<?> compType = info.type();
             paramTypes[i] = compType;
             String fieldPath = pathPrefix.isEmpty()
-                    ? component.getName()
-                    : pathPrefix + "." + component.getName();
+                    ? info.name()
+                    : pathPrefix + "." + info.name();
 
-            if (compType.isRecord()) {
-                args[i] = constructRecord(compType, fieldPath, valueMap, paramName, fileType);
+            if (info.isRecordLike()) {
+                args[i] = construct(compType, fieldPath, valueMap, paramName, fileType);
             } else if (compType == Optional.class
-                    && isOptionalFile(component, fileType)) {
+                    && isOptionalFile(info, fileType)) {
                 Object file = getFile(valueMap, fieldPath);
                 args[i] = Optional.ofNullable(file);
             } else if (List.class.isAssignableFrom(compType)
-                    && isRecordList(component)) {
-                Class<?> elementType = getElementType(component);
+                    && isRecordLikeList(info)) {
+                Class<?> elementType = getElementType(info);
                 args[i] = constructRecordList(elementType, fieldPath, valueMap, paramName, fileType);
             } else if (List.class.isAssignableFrom(compType)
-                    && isFileList(component, fileType)) {
+                    && isFileList(info, fileType)) {
                 args[i] = getFileList(valueMap, fieldPath);
             } else if (compType.isArray()
-                    && compType.getComponentType().isRecord()) {
+                    && isRecordLike(compType.getComponentType())) {
                 Class<?> elementType = compType.getComponentType();
                 List<?> list = constructRecordList(elementType, fieldPath, valueMap, paramName, fileType);
                 args[i] = list.toArray(
@@ -78,19 +165,25 @@ public final class NestedMultipartCore {
                         (Object[]) java.lang.reflect.Array.newInstance(fileType, files.size())) : null;
             } else if (Set.class.isAssignableFrom(compType)
                     && !List.class.isAssignableFrom(compType)
-                    && isRecordSet(component)) {
-                Class<?> elementType = getElementType(component);
+                    && isRecordLikeSet(info)) {
+                Class<?> elementType = getElementType(info);
                 List<?> list = constructRecordList(elementType, fieldPath, valueMap, paramName, fileType);
                 args[i] = new LinkedHashSet<>(list);
-            } else if (Map.class.isAssignableFrom(compType)
-                    && isMapOfFile(component, fileType)) {
-                args[i] = getFileMap(valueMap, fieldPath);
+            } else if (Map.class.isAssignableFrom(compType)) {
+                if (isMapOfFile(info, fileType)) {
+                    args[i] = getFileMap(valueMap, fieldPath);
+                } else {
+                    // Fallback: try to extract file map even if generic type
+                    // detection failed (e.g. for Kotlin data classes)
+                    Map<String, ?> map = getFileMap(valueMap, fieldPath);
+                    args[i] = map.isEmpty() ? null : map;
+                }
             } else if (fileType.isAssignableFrom(compType)) {
                 args[i] = getFile(valueMap, fieldPath);
             } else if (compType == String.class) {
                 args[i] = valueMap.get(fieldPath);
             } else if (compType == List.class
-                    && !isRecordList(component)) {
+                    && !isRecordLikeList(info)) {
                 args[i] = getFileList(valueMap, fieldPath);
             } else {
                 Object raw = valueMap.get(fieldPath);
@@ -107,7 +200,7 @@ public final class NestedMultipartCore {
             ReflectionUtils.makeAccessible(ctor);
             return ctor.newInstance(args);
         } catch (Exception e) {
-            String message = "Failed to construct record '" + type.getName()
+            String message = "Failed to construct '" + type.getName()
                     + "' for parameter '" + paramName + "'";
             if (!pathPrefix.isEmpty()) {
                 message += " at path '" + pathPrefix + "'";
@@ -149,7 +242,7 @@ public final class NestedMultipartCore {
         }
         for (int i : indices) {
             String elemPath = fieldPath + "[" + i + "]";
-            result.set(i, constructRecord(elementType, elemPath, valueMap, paramName, fileType));
+            result.set(i, construct(elementType, elemPath, valueMap, paramName, fileType));
         }
         return result;
     }
@@ -222,7 +315,119 @@ public final class NestedMultipartCore {
         return result;
     }
 
-    // --- Record component type-detection helpers ---
+    // --- Conversion: RecordComponent / Constructor to ComponentInfo ---
+
+    private static List<ComponentInfo> recordComponentsToInfo(RecordComponent... components) {
+        List<ComponentInfo> infos = new ArrayList<>(components.length);
+        for (RecordComponent component : components) {
+            infos.add(new ComponentInfo(
+                    component.getName(),
+                    component.getType(),
+                    component.getGenericType(),
+                    component.getType().isRecord()
+            ));
+        }
+        return infos;
+    }
+
+    private static List<ComponentInfo> constructorParamsToInfo(Constructor<?> ctor) {
+        java.lang.reflect.Parameter[] params = ctor.getParameters();
+        List<ComponentInfo> infos = new ArrayList<>(params.length);
+        for (java.lang.reflect.Parameter param : params) {
+            Class<?> paramType = param.getType();
+            infos.add(new ComponentInfo(
+                    param.getName(),
+                    paramType,
+                    param.getParameterizedType(),
+                    isRecordLike(paramType)
+            ));
+        }
+        return infos;
+    }
+
+    // --- Internal helpers ---
+
+    private static int countNonSyntheticInstanceFields(Class<?> type) {
+        int count = 0;
+        for (Field f : type.getDeclaredFields()) {
+            if (!f.isSynthetic() && !Modifier.isStatic(f.getModifiers())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static Constructor<?> findCanonicalConstructor(Class<?> type) {
+        int fieldCount = countNonSyntheticInstanceFields(type);
+        for (Constructor<?> ctor : type.getDeclaredConstructors()) {
+            if (ctor.getParameterCount() == fieldCount) {
+                return ctor;
+            }
+        }
+        throw new IllegalArgumentException(
+                "Cannot find canonical constructor for type '" + type.getName() + "'");
+    }
+
+    // --- ComponentInfo type-detection helpers ---
+
+    private static boolean isOptionalFile(ComponentInfo info, Class<?> fileType) {
+        Type genericType = info.genericType();
+        if (genericType instanceof ParameterizedType pt) {
+            Type[] args = pt.getActualTypeArguments();
+            return args.length > 0 && args[0] == fileType;
+        }
+        return false;
+    }
+
+    private static boolean isRecordLikeList(ComponentInfo info) {
+        Class<?> elementType = getRawElementType(info);
+        return elementType != null && isRecordLike(elementType);
+    }
+
+    private static boolean isRecordLikeSet(ComponentInfo info) {
+        Class<?> elementType = getRawElementType(info);
+        return elementType != null && isRecordLike(elementType);
+    }
+
+    private static boolean isFileList(ComponentInfo info, Class<?> fileType) {
+        Class<?> elementType = getRawElementType(info);
+        return elementType != null && fileType.isAssignableFrom(elementType);
+    }
+
+    private static boolean isMapOfFile(ComponentInfo info, Class<?> fileType) {
+        Type genericType = info.genericType();
+        if (genericType instanceof ParameterizedType pt) {
+            Type[] args = pt.getActualTypeArguments();
+            if (args.length == 2 && args[0] == String.class
+                    && args[1] instanceof Class<?> c) {
+                return fileType.isAssignableFrom(c);
+            }
+        }
+        return false;
+    }
+
+    private static Class<?> getRawElementType(ComponentInfo info) {
+        Type genericType = info.genericType();
+        if (genericType instanceof ParameterizedType pt) {
+            Type[] args = pt.getActualTypeArguments();
+            if (args.length > 0 && args[0] instanceof Class<?> c) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private static Class<?> getElementType(ComponentInfo info) {
+        Class<?> elementType = getRawElementType(info);
+        if (elementType == null) {
+            throw new IllegalArgumentException(
+                    "Cannot determine element type for component '"
+                            + info.name() + "'");
+        }
+        return elementType;
+    }
+
+    // --- Record component type-detection helpers (backward compatibility) ---
 
     public static boolean isOptionalFile(RecordComponent component, Class<?> fileType) {
         Type genericType = component.getGenericType();

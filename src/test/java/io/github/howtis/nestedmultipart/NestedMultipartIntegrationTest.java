@@ -504,6 +504,118 @@ class NestedMultipartIntegrationTest {
                     "hasFile", form.attachment() != null && form.attachment().file() != null
             ));
         }
+
+        // --- Kotlin data class endpoints ---
+
+        @PostMapping("/test-data-flat")
+        ResponseEntity<Map<String, Object>> submitDataFlat(@NestedMultipart DataPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-data-2depth")
+        ResponseEntity<Map<String, Object>> submitData2Depth(@NestedMultipart DataPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "description", form.getAttachment() != null && form.getAttachment().getDescription() != null
+                            ? form.getAttachment().getDescription() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-data-3depth")
+        ResponseEntity<Map<String, Object>> submitData3Depth(@NestedMultipart DataA a) {
+            boolean hasFile = a.getB() != null
+                    && a.getB().getC() != null
+                    && a.getB().getC().getFile() != null;
+            return ResponseEntity.ok(Map.of("hasFile", hasFile));
+        }
+
+        @PostMapping("/test-data-list")
+        ResponseEntity<Map<String, Object>> submitDataItemList(@NestedMultipart DataItemListForm form) {
+            int fileCount = 0;
+            if (form.getItems() != null) {
+                for (DataItem item : form.getItems()) {
+                    if (item != null && item.getFile() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-set")
+        ResponseEntity<Map<String, Object>> submitDataSet(@NestedMultipart DataSetItemForm form) {
+            int fileCount = 0;
+            if (form.getItems() != null) {
+                for (DataSetItem item : form.getItems()) {
+                    if (item != null && item.getFile() != null) {
+                        fileCount++;
+                    }
+                }
+            }
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-multifile-list")
+        ResponseEntity<Map<String, Object>> submitDataMultiFileList(@NestedMultipart DataMultiFileForm form) {
+            int fileCount = form.getImages() != null ? form.getImages().size() : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-multifile-array")
+        ResponseEntity<Map<String, Object>> submitDataMultiFileArray(@NestedMultipart DataMultiFileArrayForm form) {
+            int fileCount = form.getFiles() != null ? form.getFiles().length : 0;
+            return ResponseEntity.ok(Map.of("fileCount", fileCount));
+        }
+
+        @PostMapping("/test-data-map")
+        ResponseEntity<Map<String, Object>> submitDataMap(@NestedMultipart DataMapForm form) {
+            int fileCount = form.getDocuments() != null ? form.getDocuments().size() : 0;
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "fileCount", fileCount
+            ));
+        }
+
+        @PostMapping("/test-data-optional")
+        ResponseEntity<Map<String, Object>> submitDataOptional(@NestedMultipart DataOptionalFileForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "hasAvatar", form.getAvatar() != null && form.getAvatar().isPresent(),
+                    "hasThumbnail", form.getThumbnail() != null && form.getThumbnail().isPresent()
+            ));
+        }
+
+        @PostMapping("/test-data-json-merge")
+        ResponseEntity<Map<String, Object>> submitDataJsonMerge(@NestedMultipart DataArticleForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "tags", form.getTags() != null ? form.getTags() : "",
+                    "hasThumb", form.getThumb() != null
+            ));
+        }
+
+        @PostMapping("/test-data-custom-prefix")
+        ResponseEntity<Map<String, Object>> submitDataCustomPrefix(
+                @NestedMultipart("data") DataPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle() != null ? form.getTitle() : "",
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-data-with-requestparam")
+        ResponseEntity<Map<String, Object>> submitDataWithRequestParam(
+                @NestedMultipart DataPostForm form,
+                @RequestParam("tag") String tag) {
+            String title = form.getTitle() != null ? form.getTitle() : "";
+            return ResponseEntity.ok(Map.of(
+                    "title", title + ":" + tag,
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
     }
 
     // --- Tests ---
@@ -979,6 +1091,202 @@ class NestedMultipartIntegrationTest {
     @Test
     void shouldHandleNoMatchingFilesForRecord() throws Exception {
         mockMvc.perform(multipart("/test-record-flat")
+                        .param("form.title", "No File"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("No File"))
+                .andExpect(jsonPath("$.hasFile").value(false));
+    }
+
+    // --- Kotlin data class tests ---
+
+    @Test
+    void shouldBindDataClassFlat() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-data-flat")
+                        .file(file)
+                        .param("form.title", "Data Post"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Data Post"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindDataClass2Depth() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-data-2depth")
+                        .file(file)
+                        .param("form.title", "Data Post")
+                        .param("form.attachment.description", "A file description"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Data Post"))
+                .andExpect(jsonPath("$.description").value("A file description"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindDataClass3Depth() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "a.b.c.file", "deep.txt", "text/plain", "deep".getBytes());
+
+        mockMvc.perform(multipart("/test-data-3depth")
+                        .file(file))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldBindDataClassListOfRecords() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.items[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.items[1].file", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-data-list")
+                        .file(file0)
+                        .file(file1)
+                        .param("form.items[0].description", "First")
+                        .param("form.items[1].description", "Second"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindDataClassSetOfRecords() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.items[0].file", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.items[1].file", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-data-set")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindDataClassListOfMultipartFile() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.images", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.images", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-data-multifile-list")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindDataClassMultipartFileArray() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.files", "a.txt", "text/plain", "a".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.files", "b.txt", "text/plain", "b".getBytes());
+
+        mockMvc.perform(multipart("/test-data-multifile-array")
+                        .file(file0)
+                        .file(file1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindDataClassMapOfMultipartFile() throws Exception {
+        MockMultipartFile file0 = new MockMultipartFile(
+                "form.documents[contract]", "contract.pdf",
+                "application/pdf", "c".getBytes());
+        MockMultipartFile file1 = new MockMultipartFile(
+                "form.documents[id]", "id.jpg",
+                "image/jpeg", "i".getBytes());
+
+        mockMvc.perform(multipart("/test-data-map")
+                        .file(file0)
+                        .file(file1)
+                        .param("form.title", "Data Map"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Data Map"))
+                .andExpect(jsonPath("$.fileCount").value(2));
+    }
+
+    @Test
+    void shouldBindDataClassOptionalPresentAndAbsent() throws Exception {
+        MockMultipartFile avatar = new MockMultipartFile(
+                "form.avatar", "avatar.png", "image/png", "a".getBytes());
+
+        mockMvc.perform(multipart("/test-data-optional")
+                        .file(avatar))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasAvatar").value(true))
+                .andExpect(jsonPath("$.hasThumbnail").value(false));
+    }
+
+    @Test
+    void shouldBindDataClassJsonMerge() throws Exception {
+        MockMultipartFile jsonPart = new MockMultipartFile(
+                "form", "", "application/json",
+                "{\"title\":\"Hello Data\",\"tags\":\"kotlin,data\"}".getBytes());
+
+        mockMvc.perform(multipart("/test-data-json-merge")
+                        .file(jsonPart))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Hello Data"))
+                .andExpect(jsonPath("$.tags").value("kotlin,data"))
+                .andExpect(jsonPath("$.hasThumb").value(false));
+    }
+
+    @Test
+    void shouldBindDataClassJsonMergeAndFilePart() throws Exception {
+        MockMultipartFile jsonPart = new MockMultipartFile(
+                "form", "", "application/json",
+                "{\"title\":\"Hello Data\",\"tags\":\"kotlin,data\"}".getBytes());
+        MockMultipartFile thumb = new MockMultipartFile(
+                "form.thumb", "thumb.png", "image/png", "fake-image".getBytes());
+
+        mockMvc.perform(multipart("/test-data-json-merge")
+                        .file(jsonPart)
+                        .file(thumb))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Hello Data"))
+                .andExpect(jsonPath("$.tags").value("kotlin,data"))
+                .andExpect(jsonPath("$.hasThumb").value(true));
+    }
+
+    @Test
+    void shouldBindDataClassWithCustomPrefix() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "data.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-data-custom-prefix")
+                        .file(file)
+                        .param("data.title", "Custom"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Custom"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldCoexistDataClassWithRequestParam() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-data-with-requestparam")
+                        .file(file)
+                        .param("form.title", "My Post")
+                        .param("tag", "important"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("My Post:important"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldHandleNoMatchingFilesForDataClass() throws Exception {
+        mockMvc.perform(multipart("/test-data-flat")
                         .param("form.title", "No File"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("No File"))

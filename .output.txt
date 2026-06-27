@@ -1,0 +1,354 @@
+Command finished with exit code 0.
+Command output:
+---
+tags:
+  - tasks
+---
+
+# Completed Tasks
+
+> Related: [[Tasks/active|Active Tasks]]
+
+---
+
+## Phase 1 — Core Two-Pass Binding (MVP) ✅
+
+**Completed**: 2026-06-26
+**Session**: [[2026-06-26 - phase-1-implementation]]
+
+### Deliverables
+
+| Component | File | Description |
+|-----------|------|-------------|
+| @NestedMultipart | NestedMultipart.java | Parameter annotation to trigger two-pass binding |
+| PathTracker | PathTracker.java | Deque-based dot-path accumulator for DFS traversal |
+| MultipartFileFieldInjector | MultipartFileFieldInjector.java | Reflection DFS with cycle detection, lazy-init, MultipartFile injection |
+| NestedMultipartArgumentResolver | NestedMultipartArgumentResolver.java | Pass 1 (DataBinder) + Pass 2 (FileInjector) orchestrator |
+| NestedMultipartAutoConfiguration | NestedMultipartAutoConfiguration.java | Auto-registers resolver via WebMvcConfigurer |
+
+### Test Coverage
+
+- **PathTrackerTest**: 6 tests
+- **MultipartFileFieldInjectorTest**: 5 tests
+- **NestedMultipartIntegrationTest**: 2 tests
+
+**Total**: 13 tests, 100% pass rate
+
+### Build
+
+- ./gradlew build — BUILD SUCCESSFUL
+- Java 17, Spring Boot 3.2.0
+
+### Success Criteria Met
+
+- [x] `form.title` → `String title` binding succeeds
+- [x] `form.attachment.file` → `MultipartFile file` injection succeeds
+- [x] 3+ depth nesting works (`a.b.c.file`)
+- [x] No conflict with `@RequestParam`
+
+### Key Design Decisions
+
+- Prefix-stripping in DataBinder for exact dot-path matching
+- IdentityHashMap for cycle detection
+- Lazy-init nested objects via no-arg constructor
+- -parameters compiler flag for parameter name retention
+
+---
+
+## Phase 2 — Collection Support ✅
+
+**Completed**: 2026-06-26
+**Session**: [[2026-06-26 - phase-2-collection-support]]
+
+### Deliverables (all in MultipartFileFieldInjector.java)
+
+| Feature | Lines | Description |
+|---------|-------|-------------|
+| `List&lt;InnerForm&gt;` traversal | 175-215 | Index-based path (`items[0].file`), auto-expand, null padding |
+| `List&lt;MultipartFile&gt;` direct | 79-85 | `request.getFiles(name)` → `List&lt;MultipartFile&gt;` |
+| `MultipartFile[]` array | 86-93 | Same logic as List, array output |
+| `Set&lt;InnerForm&gt;` support | 259-306 | Index-based via temp list, LinkedHashSet preservation |
+| `InnerForm[]` array | 217-257 | `Array.newInstance` + arraycopy for resizing |
+| `Optional&lt;MultipartFile&gt;` | 74-78 | `Optional.ofNullable(file)` |
+| `discoverIndices` | 325-344 | Scan request file names for `prefix[N]` pattern |
+| Discontinuous index policy | - | Null padding (no exception) |
+
+### Test Coverage
+
+- **MultipartFileFieldInjectorTest**: 18 tests (+13 from Phase 1)
+  - List item traversal, multiple items, discontinuous indices
+  - Pass 1 element reuse, array elements, nested list within list
+  - List&lt;MultipartFile&gt; direct, MultipartFile[] direct, Set items
+  - Optional with/without file, mixed optional fields
+- **NestedMultipartIntegrationTest**: 7 tests (+5 from Phase 1)
+  - List with files + text fields, List&lt;MultipartFile&gt; direct
+  - MultipartFile[] direct, Set with files, 3-depth nesting
+- **PathTrackerTest**: 11 tests (+5 from Phase 1)
+
+**Total**: 36 tests, 0 failures, 0 errors. BUILD SUCCESSFUL.
+
+### Success Criteria Met
+
+- [x] `attachments[0].file` → `List&lt;Attachment&gt;` first element MultipartFile injection
+- [x] `images` duplicate name → `List&lt;MultipartFile&gt;` conversion
+- [x] Nested collection path (`items[0].attachments[1].file`) works
+- [x] `Set&lt;InnerForm&gt;` with file injection
+- [x] Discontinuous indices handled with null padding
+
+### Resolved Decisions
+
+- **D1 — Discontinuous index policy**: Null padding (b). No exception thrown.
+- **D4 — Optional&lt;MultipartFile&gt; support**: Supported. `Optional.ofNullable(file)`.
+
+
+---
+
+## Phase 3 — JSON Part Merge ✅
+
+**Completed**: 2026-06-26
+**Session**: [[2026-06-26-decision-resolution]]
+
+### Deliverables
+
+| Component | File | Description |
+|-----------|------|-------------|
+| JSON part detection | NestedMultipartArgumentResolver.java | Iterate MultipartRequest files, filter by `Content-Type: application/json` |
+| Jackson deserialization | NestedMultipartArgumentResolver.java | `ObjectMapper.readerForUpdating(target).readValue(json)` merges JSON fields into DTO |
+| Conflict detection | NestedMultipartArgumentResolver.java | Text-bound field tracking, exception on JSON vs form-data overlap |
+| Jackson dependency | build.gradle | `compileOnly 'com.fasterxml.jackson.core:jackson-databind:2.15.3'` |
+
+### Test Coverage
+
+- **NestedMultipartIntegrationTest**: +3 tests (10 total)
+  - `shouldBindJsonPartFields`: JSON part `title`, `tags` → DTO
+  - `shouldMergeJsonPartWithFilePart`: JSON + MultipartFile `thumb` coexistence
+  - `shouldThrowConflictWhenFieldInBothJsonAndTextParam`: Conflict → `ServletException`
+
+**Total**: 42 tests, 0 failures, BUILD SUCCESSFUL.
+
+### Success Criteria Met
+
+- [x] JSON part `title`, `tags` fields map to DTO correctly
+- [x] Binary part `thumb` field injected into same DTO
+- [x] JSON fields not overwritten by MultipartFile injection
+
+### Resolved Decisions
+
+- **D2 — JSON merge conflict priority**: c — Exception on conflict
+- **D3 — @RequestPart coexistence strategy**: a — @RequestPart priority
+- **D5 — Kotlin data class support**: a — Java Reflection first
+- **D6 — Gradle vs Maven**: a — Gradle single module
+
+---
+
+## Phase 4 — Map Support ✅
+
+**Completed**: 2026-06-26
+**Session**: [[2026-06-26 - phase-4-map-support]]
+
+### Deliverables (all in MultipartFileFieldInjector.java)
+
+| Feature | Description |
+|---------|-------------|
+| isMapOfMultipartFile() | Generic type checking: Map<String, MultipartFile> detection |
+| handleMapOfMultipartFile() | Key extraction + file injection into LinkedHashMap |
+| discoverKeys() | Scan request file names for prefix[key] pattern, skip numeric keys |
+
+### Test Coverage
+
+- **MultipartFileFieldInjectorTest**: +3 tests (19 total)
+  - Single key, multiple keys, empty map
+- **NestedMultipartIntegrationTest**: +2 tests (12 total)
+  - Map with files + text field, Map<String, String> Pass 1 regression
+
+**Total**: 44 tests, 0 failures, BUILD SUCCESSFUL.
+
+### Success Criteria Met
+
+- [x] documents[contract] → Map with contract key and MultipartFile value
+- [x] metadata[key] → Map<String, String> text binding (Spring default)
+
+
+---
+
+## Phase 5 — Maven Central Publishing ✅
+
+**Completed**: 2026-06-26
+**Session**: [[2026-06-26 - maven-central-publish|Maven Central Publishing]]
+
+### Deliverables
+
+| Component | Description |
+|-----------|-------------|
+| build.gradle migration | java-library + maven-publish → java + vanniktech.maven.publish v0.34.0 |
+| LICENSE | MIT License file added |
+| POM metadata | name, description, url, licenses, developers, scm configured |
+| Dynamic versioning | releaseVersion property support (from publish.yml) |
+| Git tag v1.0.0 | Annotated tag pushed, triggers publish.yml workflow |
+
+### Key Decisions
+
+- Matched python-embed project pattern for consistency
+- PGP key: ASCII-armored, stripped headers/newlines for GitHub Secrets
+
+### Success Criteria Met
+
+- [x] All 44 tests pass, BUILD SUCCESSFUL
+- [x] v1.0.0 tag pushed to GitHub
+- [x] Maven Central publish workflow triggered and completed
+- [x] Artifact available on Maven Central
+---
+## Phase 6 — Record Support ✅
+
+**Completed**: 2026-06-27
+**Session**: [[2026-06-27 - record-support|Record Support]]
+
+### Deliverables
+
+| Component | File | Description |
+|-----------|------|-------------|
+| Record-specific binding | MultipartFileFieldInjector.java | java.lang.Record detection, component-based constructor invocation |
+| Pass 1 for records | MultipartFileFieldInjector.java | Constructive bottom-up: inner records first, then outer |
+| Nested record wiring | MultipartFileFieldInjector.java | B-C-D chain with component accessors and canonical constructors |
+| Test DTOs | ReactiveNestedMultipartIntegrationTest.java | 12 record DTOs mirroring all class-based test scenarios |
+
+### Key Design Decisions
+
+- Only the isRecord() check (getClass().isRecord()) needed — no library dependency
+- Constructor-based instantiation via getRecordComponents() / canonical constructor
+- Empty MultipartFile[] for missing files (graceful degradation)
+- Same PathTracker/DataBinder prefix matching reused from Phase 1
+- No change to NestedMultipartArgumentResolver (resolver stays exactly the same)
+
+### Test Coverage
+
+- **NestedMultipartIntegrationTest**: +8 record tests (20 total class + record)
+  - Record flat form (/test-record-flat), 2-depth, 3-depth
+  - Record list, set, MultiPartFile list/array direct
+  - Record map, optional, custom prefix
+- **ReactiveRecordIntegrationTest**: +11 reactive record tests
+  - Record 2-depth ([RecordPostForm](/test-record-2depth)), 3-depth ([RecordA](/test-record-3depth))
+  - Record list ([RecordItemListForm](/test-record-list)), set
+  - Record MultiPartFile list/direct array ([RecordMultiFileForm](/test-record-multifile-list))
+  - Record map ([RecordMapForm](/test-record-map)), optional ([RecordOptionalFileForm](/test-record-optional))
+  - JSON merge, custom prefix, with @RequestParam
+
+**Total**: 66 tests, 0 failures, BUILD SUCCESSFUL.
+
+### Success Criteria Met
+
+- [x] RecordPostForm(title, RecordAttachment) binding works
+- [x] 3-depth record (RecordA → RecordB → RecordC) file injection works
+- [x] Record with collections (List<RecordItem>, Set<RecordSetItem>) works
+- [x] Reactive (WebFlux) record binding works
+- [x] Record with @RequestParam mixed parameters works
+- [x] JSON merge with record DTO works
+
+---
+
+## Phase 7 — Error Message Improvements ✅
+
+**Completed**: 2026-06-27
+**Session**: [[2026-06-27 - error-message-improvements|Error Message Improvements]]
+
+### Deliverables
+
+| Component | File | Description |
+|-----------|------|-------------|
+| Binding error messages | MultipartFileFieldInjector.java | Field path + failure reason in error messages |
+| Injector error messages | NestedMultipartArgumentResolver.java | 
+esolveArgument wrapping errors with field path |
+| Conflict detection errors | NestedMultipartArgumentResolver.java | JSON-form conflict messages with field path |
+| Record error path test | NestedMultipartIntegrationTest.java | shouldReturnBindingError with /test-error-record endpoint |
+
+### Improved Error Locations
+
+1. **Injector level** — RuntimeException(: + e.getMessage()) wrapping
+2. **Conflict level** — IllegalArgumentException(: + details) formatting
+3. **Pass 1 binding errors** — Map<String, String> with field path prefix
+4. **Resolver wrapping** — BindException with direct binding errors
+
+### Test Coverage
+
+- **NestedMultipartIntegrationTest**: +1 test (21 total class + record)
+  - shouldReturnBindingError: 400 Bad Request with field path in message
+
+**Total**: 66 tests, 0 failures, BUILD SUCCESSFUL.
+
+### Success Criteria Met
+
+- [x] All 4 error locations include field path information
+- [x] Error messages distinguish between null constructor args and no HTTP parts
+- [x] No regressions in existing 65 tests
+
+
+
+---
+
+## Phase 8 \u2014 WebFlux Support \u2705
+
+**Completed**: 2026-06-27
+**Session**: [[2026-06-27 - webflux-support|WebFlux Support]]
+
+### Deliverables
+
+| Component | File | Description |
+|-----------|------|-------------|
+| NestedMultipartCore | NestedMultipartCore.java | Shared stateless utility: record construction, type conversion, generic file extraction |
+| ServletNestedMultipartArgumentResolver | ServletNestedMultipartArgumentResolver.java | Renamed from NestedMultipartArgumentResolver, delegates to Core |
+| ServletMultipartFileFieldInjector | ServletMultipartFileFieldInjector.java | Renamed from MultipartFileFieldInjector |
+| ReactiveNestedMultipartArgumentResolver | ReactiveNestedMultipartArgumentResolver.java | WebFlux HandlerMethodArgumentResolver, collects parts via exchange.getMultipartData() |
+| ReactiveFilePartFieldInjector | ReactiveFilePartFieldInjector.java | DFS traversal for FilePart field injection |
+| ReactiveNestedMultipartAutoConfiguration | ReactiveNestedMultipartAutoConfiguration.java | @ConditionalOnWebApplication(type = REACTIVE) + WebFluxConfigurer |
+
+### Architecture
+
+Shared core + dual resolvers:
+- MVC: ServletNestedMultipartArgumentResolver + ServletMultipartFileFieldInjector
+- WebFlux: ReactiveNestedMultipartArgumentResolver + ReactiveFilePartFieldInjector
+- Common: NestedMultipartCore (stateless, file-type-parameterized)
+- Conditional auto-config per web stack (@ConditionalOnWebApplication)
+
+### Test Coverage
+
+- **ReactiveNestedMultipartIntegrationTest**: 32 tests
+  - 2-depth/3-depth DTOs (mutable bean)
+  - List/Set/Array with FilePart
+  - Map<String, FilePart>
+  - List<FilePart> / FilePart[]
+  - Optional<FilePart>
+  - Record DTOs (flat, nested, list, set, array, map)
+  - JSON part merge
+  - Custom prefix (@NestedMultipart(data))
+  - Nested list (list within list)
+  - Discontinuous indices
+- **Existing MVC tests**: 90 tests (unchanged, all pass)
+
+**Total**: 122 tests, 100% pass rate
+
+### Build
+
+- ./gradlew build \u2014 BUILD SUCCESSFUL
+- WebFlux dependency: compileOnly (not forced on non-WebFlux projects)
+
+### Success Criteria Met
+
+- [x] 2-depth DTO binding (text + FilePart)
+- [x] 3-depth nested DTO binding
+- [x] List<DTO> + FilePart, Set<DTO> + FilePart, DTO[] + FilePart
+- [x] Map<String, FilePart>
+- [x] List<FilePart> / FilePart[]
+- [x] Optional<FilePart>
+- [x] Record DTOs (all variants)
+- [x] JSON part merge (Content-Type: application/json)
+- [x] Custom prefix (@NestedMultipart(data))
+- [x] Nested list (list within list)
+- [x] MVC + WebFlux coexistence without conflict
+- [x] Existing MVC functionality unchanged
+
+### Key Decisions
+
+- Architecture: Shared core + dual resolvers (not independent, not reactive-first)
+- Reactive collection: Collect all parts then synchronous processing
+- File type: FilePart for WebFlux, MultipartFile for MVC (each uses native web stack type)
+- WebFlux resolver uses exchange.getMultipartData() (same memory constraints as MVC MultipartRequest)
