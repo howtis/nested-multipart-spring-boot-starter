@@ -10,3 +10,4 @@ build/
 *.iml
 out/
 bin/
+.output.txt
