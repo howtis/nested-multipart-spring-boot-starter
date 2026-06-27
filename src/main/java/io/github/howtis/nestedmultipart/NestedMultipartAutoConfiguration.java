@@ -1,5 +1,6 @@
 package io.github.howtis.nestedmultipart;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
@@ -16,8 +17,15 @@ import java.util.List;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class NestedMultipartAutoConfiguration implements WebMvcConfigurer {
 
+    private final ObjectProvider<jakarta.validation.Validator> validatorProvider;
+
+    public NestedMultipartAutoConfiguration(ObjectProvider<jakarta.validation.Validator> validatorProvider) {
+        this.validatorProvider = validatorProvider;
+    }
+
     @Override
     public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
-        resolvers.add(new ServletNestedMultipartArgumentResolver());
+        resolvers.add(new ServletNestedMultipartArgumentResolver(
+                validatorProvider.getIfAvailable()));
     }
 }

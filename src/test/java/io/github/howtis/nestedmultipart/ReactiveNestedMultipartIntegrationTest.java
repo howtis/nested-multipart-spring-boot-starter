@@ -242,6 +242,53 @@ class ReactiveNestedMultipartIntegrationTest {
 
     public record RecordArticleForm(String title, String tags, FilePart thumb) {}
 
+    // --- Validation DTOs ---
+
+    public static class ValidatedReactiveAttachment {
+        @jakarta.validation.constraints.NotNull
+        private FilePart file;
+        @jakarta.validation.constraints.Size(min = 1, max = 100)
+        private String description;
+
+        public FilePart getFile() { return file; }
+        public void setFile(FilePart file) { this.file = file; }
+        public String getDescription() { return description; }
+        public void setDescription(String description) { this.description = description; }
+    }
+
+    public static class ValidatedReactivePostForm {
+        @jakarta.validation.constraints.NotBlank
+        private String title;
+        @jakarta.validation.Valid
+        private ValidatedReactiveAttachment attachment;
+
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+        public ValidatedReactiveAttachment getAttachment() { return attachment; }
+        public void setAttachment(ValidatedReactiveAttachment attachment) { this.attachment = attachment; }
+    }
+
+    public record ValidatedReactiveRecordAttachment(
+            @jakarta.validation.constraints.NotNull FilePart file,
+            @jakarta.validation.constraints.Size(min = 1, max = 100) String description) {}
+
+    public record ValidatedReactiveRecordPostForm(
+            @jakarta.validation.constraints.NotBlank String title,
+            @jakarta.validation.Valid ValidatedReactiveRecordAttachment attachment) {}
+
+    public static class ValidatedReactiveEmailForm {
+        @jakarta.validation.constraints.Email
+        private String email;
+        @jakarta.validation.constraints.Min(18)
+        @jakarta.validation.constraints.Max(120)
+        private int age;
+
+        public String getEmail() { return email; }
+        public void setEmail(String email) { this.email = email; }
+        public int getAge() { return age; }
+        public void setAge(int age) { this.age = age; }
+    }
+
     // --- Test Controller ---
 
     @RestController
@@ -611,6 +658,44 @@ class ReactiveNestedMultipartIntegrationTest {
             return ResponseEntity.ok(Map.of(
                     "title", title + ":" + tag,
                     "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        // --- Validation endpoints ---
+
+        @PostMapping("/test-validated-bean")
+        ResponseEntity<Map<String, Object>> submitValidatedBean(
+                @jakarta.validation.Valid @NestedMultipart ValidatedReactivePostForm form) {
+            return ResponseEntity.ok(Map.of("title", form.getTitle()));
+        }
+
+        @PostMapping("/test-validated-record")
+        ResponseEntity<Map<String, Object>> submitValidatedRecord(
+                @jakarta.validation.Valid @NestedMultipart ValidatedReactiveRecordPostForm form) {
+            return ResponseEntity.ok(Map.of("title", form.title()));
+        }
+
+        @PostMapping("/test-unvalidated-bean")
+        ResponseEntity<Map<String, Object>> submitUnvalidatedBean(
+                @NestedMultipart ValidatedReactivePostForm form) {
+            return ResponseEntity.ok(Map.of("title", form.getTitle() != null ? form.getTitle() : ""));
+        }
+
+        @PostMapping("/test-validated-bean-nested")
+        ResponseEntity<Map<String, Object>> submitValidatedBeanNested(
+                @jakarta.validation.Valid @NestedMultipart ValidatedReactivePostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle(),
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-validated-email")
+        ResponseEntity<Map<String, Object>> submitValidatedEmail(
+                @jakarta.validation.Valid @NestedMultipart ValidatedReactiveEmailForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "email", form.getEmail(),
+                    "age", form.getAge()
             ));
         }
     }
@@ -1262,5 +1347,116 @@ class ReactiveNestedMultipartIntegrationTest {
                 .expectBody()
                 .jsonPath("$.title").isEqualTo("No File")
                 .jsonPath("$.hasFile").isEqualTo(false);
+    }
+
+    // --- Validation tests ---
+
+    @Test
+    void shouldReturn400WhenValidatedBeanTitleIsBlank() {
+        client.post().uri("/test-validated-bean")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", ""))
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldReturn400WhenValidatedBeanMissingFile() {
+        // ValidatedReactiveAttachment is created by the file injector, so @NotNull on file fails
+        client.post().uri("/test-validated-bean")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "Valid Title"))
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldReturn400WhenValidatedRecordTitleIsBlank() {
+        client.post().uri("/test-validated-record")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", ""))
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldReturn200WhenValidatedRecordIsValid() {
+        client.post().uri("/test-validated-record")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "Valid Record")
+                        .with("form.attachment.file", fileResource("test.txt", "hello".getBytes()))
+                        .with("form.attachment.description", "A valid description"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Valid Record");
+    }
+
+    @Test
+    void shouldReturn200WhenNoValidAnnotationEvenIfInvalid() {
+        client.post().uri("/test-unvalidated-bean")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", ""))
+                .exchange()
+                .expectStatus().isOk();
+    }
+
+    @Test
+    void shouldReturn400WhenNestedValidatedAttachmentHasNullFile() {
+        // ValidatedReactiveAttachment is created by the file injector, so @NotNull on file fails
+        client.post().uri("/test-validated-bean-nested")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "Test"))
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldReturn200WhenNestedValidatedIsValid() {
+        client.post().uri("/test-validated-bean-nested")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "Test")
+                        .with("form.attachment.file", fileResource("test.txt", "hello".getBytes()))
+                        .with("form.attachment.description", "A valid description"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("Test")
+                .jsonPath("$.hasFile").isEqualTo(true);
+    }
+
+    @Test
+    void shouldReturn400WhenEmailAndAgeInvalid() {
+        client.post().uri("/test-validated-email")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.email", "not-an-email")
+                        .with("form.age", "15"))
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldReturn200WhenEmailAndAgeValid() {
+        client.post().uri("/test-validated-email")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.email", "user@example.com")
+                        .with("form.age", "25"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.email").isEqualTo("user@example.com")
+                .jsonPath("$.age").isEqualTo(25);
+    }
+
+    @Test
+    void shouldReturn400WhenNestedDescriptionTooLong() {
+        String longDesc = "a".repeat(101);
+        client.post().uri("/test-validated-bean-nested")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(BodyInserters.fromMultipartData("form.title", "Test")
+                        .with("form.attachment.file", fileResource("test.txt", "hello".getBytes()))
+                        .with("form.attachment.description", longDesc))
+                .exchange()
+                .expectStatus().isBadRequest();
     }
 }

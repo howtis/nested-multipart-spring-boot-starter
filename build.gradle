@@ -32,10 +32,12 @@ dependencies {
     compileOnly 'org.springframework.boot:spring-boot-starter-web:3.2.0'
     compileOnly 'org.springframework.boot:spring-boot-starter-webflux:3.2.0'
     compileOnly 'com.fasterxml.jackson.core:jackson-databind:2.15.3'
+    compileOnly 'jakarta.validation:jakarta.validation-api:3.0.2'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test:3.2.0'
     testImplementation 'org.springframework.boot:spring-boot-starter-web:3.2.0'
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux:3.2.0'
+    testImplementation 'org.springframework.boot:spring-boot-starter-validation:3.2.0'
 }
 
 test {

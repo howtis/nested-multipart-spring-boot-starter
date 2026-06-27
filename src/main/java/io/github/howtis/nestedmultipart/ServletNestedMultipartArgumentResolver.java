@@ -6,10 +6,9 @@ import jakarta.servlet.ServletRequest;
 import org.springframework.beans.MutablePropertyValues;
 import org.springframework.core.MethodParameter;
 import org.springframework.util.StringUtils;
-import org.springframework.validation.BindingResult;
+import org.springframework.validation.BindException;
 import org.springframework.validation.DataBinder;
 import org.springframework.validation.FieldError;
-import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
@@ -17,7 +16,6 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartRequest;
 
-import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,6 +23,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import jakarta.validation.ConstraintViolation;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 
 /**
  * {@link HandlerMethodArgumentResolver} that binds {@code multipart/form-data}
@@ -42,6 +43,15 @@ public class ServletNestedMultipartArgumentResolver implements HandlerMethodArgu
 
     private final ServletMultipartFileFieldInjector injector = new ServletMultipartFileFieldInjector();
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final jakarta.validation.Validator validator;
+
+    public ServletNestedMultipartArgumentResolver() {
+        this.validator = null;
+    }
+
+    public ServletNestedMultipartArgumentResolver(jakarta.validation.Validator validator) {
+        this.validator = validator;
+    }
 
     @Override
     public boolean supportsParameter(MethodParameter parameter) {
@@ -80,7 +90,18 @@ public class ServletNestedMultipartArgumentResolver implements HandlerMethodArgu
         // relative to the parameter prefix, e.g. "title", "attachment.file", etc.
         Map<String, Object> valueMap = collectRequestValues(servletRequest, paramName);
 
-        return NestedMultipartCore.construct(targetType, "", valueMap, paramName, MultipartFile.class);
+        Object result = NestedMultipartCore.construct(targetType, "", valueMap, paramName, MultipartFile.class);
+
+        if (NestedMultipartValidator.hasValidAnnotation(parameter) && validator != null) {
+            Set<ConstraintViolation<Object>> violations = validator.validate(result);
+            if (!violations.isEmpty()) {
+                BindException bindException = NestedMultipartValidator.toBindException(
+                        violations, result, paramName);
+                throw new MethodArgumentNotValidException(parameter, bindException.getBindingResult());
+            }
+        }
+
+        return result;
     }
 
     /**
@@ -113,24 +134,6 @@ public class ServletNestedMultipartArgumentResolver implements HandlerMethodArgu
         DataBinder binder = new DataBinder(target, paramName);
         binder.bind(mpvs);
 
-        if (binder.getBindingResult().hasErrors()) {
-            BindingResult bindingResult = binder.getBindingResult();
-            List<String> errorDetails = new ArrayList<>();
-            for (FieldError fe : bindingResult.getFieldErrors()) {
-                String message = fe.getDefaultMessage() != null
-                        ? fe.getDefaultMessage() : "unknown error";
-                errorDetails.add(paramName + "." + fe.getField() + ": " + message);
-            }
-            for (ObjectError ge : bindingResult.getGlobalErrors()) {
-                String message = ge.getDefaultMessage() != null
-                        ? ge.getDefaultMessage() : "unknown error";
-                errorDetails.add(paramName + ": " + message);
-            }
-            throw new IllegalStateException(
-                    "Binding failed for @NestedMultipart parameter '" + paramName
-                            + "': " + errorDetails);
-        }
-
         if (servletRequest instanceof MultipartRequest multipartRequest) {
             processJsonParts(target, multipartRequest, paramName, textBoundFields);
         }
@@ -139,6 +142,20 @@ public class ServletNestedMultipartArgumentResolver implements HandlerMethodArgu
             PathTracker tracker = new PathTracker();
             tracker.push(paramName);
             injector.inject(target, multipartRequest, tracker);
+        }
+
+        if (NestedMultipartValidator.hasValidAnnotation(parameter) && validator != null) {
+            Set<ConstraintViolation<Object>> violations = validator.validate(target);
+            for (ConstraintViolation<Object> violation : violations) {
+                String field = violation.getPropertyPath().toString();
+                binder.getBindingResult().addError(new FieldError(
+                        paramName, field, violation.getInvalidValue(),
+                        false, null, null, violation.getMessage()));
+            }
+        }
+
+        if (binder.getBindingResult().hasErrors()) {
+            throw new MethodArgumentNotValidException(parameter, binder.getBindingResult());
         }
 
         return target;

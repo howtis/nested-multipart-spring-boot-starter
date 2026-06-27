@@ -238,6 +238,53 @@ class NestedMultipartIntegrationTest {
 
     public record RecordArticleForm(String title, String tags, MultipartFile thumb) {}
 
+    // --- Validation DTOs ---
+
+    public static class ValidatedAttachment {
+        @jakarta.validation.constraints.NotNull
+        private MultipartFile file;
+        @jakarta.validation.constraints.Size(min = 1, max = 100)
+        private String description;
+
+        public MultipartFile getFile() { return file; }
+        public void setFile(MultipartFile file) { this.file = file; }
+        public String getDescription() { return description; }
+        public void setDescription(String description) { this.description = description; }
+    }
+
+    public static class ValidatedPostForm {
+        @jakarta.validation.constraints.NotBlank
+        private String title;
+        @jakarta.validation.Valid
+        private ValidatedAttachment attachment;
+
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+        public ValidatedAttachment getAttachment() { return attachment; }
+        public void setAttachment(ValidatedAttachment attachment) { this.attachment = attachment; }
+    }
+
+    public record ValidatedRecordAttachment(
+            @jakarta.validation.constraints.NotNull MultipartFile file,
+            @jakarta.validation.constraints.Size(min = 1, max = 100) String description) {}
+
+    public record ValidatedRecordPostForm(
+            @jakarta.validation.constraints.NotBlank String title,
+            @jakarta.validation.Valid ValidatedRecordAttachment attachment) {}
+
+    public static class ValidatedEmailForm {
+        @jakarta.validation.constraints.Email
+        private String email;
+        @jakarta.validation.constraints.Min(18)
+        @jakarta.validation.constraints.Max(120)
+        private int age;
+
+        public String getEmail() { return email; }
+        public void setEmail(String email) { this.email = email; }
+        public int getAge() { return age; }
+        public void setAge(int age) { this.age = age; }
+    }
+
     // --- Test Controller ---
 
     @SpringBootApplication
@@ -614,6 +661,44 @@ class NestedMultipartIntegrationTest {
             return ResponseEntity.ok(Map.of(
                     "title", title + ":" + tag,
                     "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        // --- Validation endpoints ---
+
+        @PostMapping("/test-validated-bean")
+        ResponseEntity<Map<String, Object>> submitValidatedBean(
+                @jakarta.validation.Valid @NestedMultipart ValidatedPostForm form) {
+            return ResponseEntity.ok(Map.of("title", form.getTitle()));
+        }
+
+        @PostMapping("/test-validated-record")
+        ResponseEntity<Map<String, Object>> submitValidatedRecord(
+                @jakarta.validation.Valid @NestedMultipart ValidatedRecordPostForm form) {
+            return ResponseEntity.ok(Map.of("title", form.title()));
+        }
+
+        @PostMapping("/test-unvalidated-bean")
+        ResponseEntity<Map<String, Object>> submitUnvalidatedBean(
+                @NestedMultipart ValidatedPostForm form) {
+            return ResponseEntity.ok(Map.of("title", form.getTitle() != null ? form.getTitle() : ""));
+        }
+
+        @PostMapping("/test-validated-bean-nested")
+        ResponseEntity<Map<String, Object>> submitValidatedBeanNested(
+                @jakarta.validation.Valid @NestedMultipart ValidatedPostForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "title", form.getTitle(),
+                    "hasFile", form.getAttachment() != null && form.getAttachment().getFile() != null
+            ));
+        }
+
+        @PostMapping("/test-validated-email")
+        ResponseEntity<Map<String, Object>> submitValidatedEmail(
+                @jakarta.validation.Valid @NestedMultipart ValidatedEmailForm form) {
+            return ResponseEntity.ok(Map.of(
+                    "email", form.getEmail(),
+                    "age", form.getAge()
             ));
         }
     }
@@ -1291,5 +1376,102 @@ class NestedMultipartIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("No File"))
                 .andExpect(jsonPath("$.hasFile").value(false));
+    }
+
+    // --- Validation tests ---
+
+    @Test
+    void shouldReturn400WhenValidatedBeanTitleIsBlank() throws Exception {
+        mockMvc.perform(multipart("/test-validated-bean")
+                        .param("form.title", ""))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldReturn400WhenValidatedBeanMissingFile() throws Exception {
+        // ValidatedAttachment is created by the file injector, so @NotNull on file fails
+        mockMvc.perform(multipart("/test-validated-bean")
+                        .param("form.title", "Valid Title"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldReturn400WhenValidatedRecordTitleIsBlank() throws Exception {
+        mockMvc.perform(multipart("/test-validated-record")
+                        .param("form.title", ""))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldReturn200WhenValidatedRecordIsValid() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-validated-record")
+                        .file(file)
+                        .param("form.title", "Valid Record")
+                        .param("form.attachment.description", "A valid description"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Valid Record"));
+    }
+
+    @Test
+    void shouldReturn200WhenNoValidAnnotationEvenIfInvalid() throws Exception {
+        mockMvc.perform(multipart("/test-unvalidated-bean")
+                        .param("form.title", ""))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void shouldReturn400WhenNestedValidatedAttachmentHasNullFile() throws Exception {
+        // ValidatedAttachment is created by the file injector, so @NotNull on file fails
+        mockMvc.perform(multipart("/test-validated-bean-nested")
+                        .param("form.title", "Test"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldReturn200WhenNestedValidatedIsValid() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+
+        mockMvc.perform(multipart("/test-validated-bean-nested")
+                        .file(file)
+                        .param("form.title", "Test")
+                        .param("form.attachment.description", "A valid description"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Test"))
+                .andExpect(jsonPath("$.hasFile").value(true));
+    }
+
+    @Test
+    void shouldReturn400WhenEmailAndAgeInvalid() throws Exception {
+        mockMvc.perform(multipart("/test-validated-email")
+                        .param("form.email", "not-an-email")
+                        .param("form.age", "15"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldReturn200WhenEmailAndAgeValid() throws Exception {
+        mockMvc.perform(multipart("/test-validated-email")
+                        .param("form.email", "user@example.com")
+                        .param("form.age", "25"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("user@example.com"))
+                .andExpect(jsonPath("$.age").value(25));
+    }
+
+    @Test
+    void shouldReturn400WhenNestedDescriptionTooLong() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "form.attachment.file", "test.txt", "text/plain", "hello".getBytes());
+        String longDesc = "a".repeat(101);
+
+        mockMvc.perform(multipart("/test-validated-bean-nested")
+                        .file(file)
+                        .param("form.title", "Test")
+                        .param("form.attachment.description", longDesc))
+                .andExpect(status().isBadRequest());
     }
 }

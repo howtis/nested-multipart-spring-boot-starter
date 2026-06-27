@@ -23,6 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import jakarta.validation.ConstraintViolation;
+import org.springframework.validation.BindException;
+import org.springframework.web.bind.support.WebExchangeBindException;
+
 /**
  * Reactive {@link HandlerMethodArgumentResolver} that binds {@code multipart/form-data}
  * requests onto parameters annotated with {@link NestedMultipart} in a Spring WebFlux
@@ -37,6 +41,15 @@ public class ReactiveNestedMultipartArgumentResolver implements HandlerMethodArg
 
     private final ReactiveFilePartFieldInjector injector = new ReactiveFilePartFieldInjector();
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final jakarta.validation.Validator validator;
+
+    public ReactiveNestedMultipartArgumentResolver() {
+        this.validator = null;
+    }
+
+    public ReactiveNestedMultipartArgumentResolver(jakarta.validation.Validator validator) {
+        this.validator = validator;
+    }
 
     @Override
     public boolean supportsParameter(MethodParameter parameter) {
@@ -53,11 +66,25 @@ public class ReactiveNestedMultipartArgumentResolver implements HandlerMethodArg
         return exchange.getMultipartData()
                 .flatMap(parts -> collectParts(parts, paramName))
                 .map(valueMap -> {
+                    Object result;
                     if (paramType.isRecord() || NestedMultipartCore.isKotlinDataClass(paramType)) {
-                        return NestedMultipartCore.construct(
+                        result = NestedMultipartCore.construct(
                                 paramType, "", valueMap, paramName, FilePart.class);
+                    } else {
+                        result = resolveRegularBean(paramType, valueMap, paramName);
                     }
-                    return resolveRegularBean(paramType, valueMap, paramName);
+
+                    if (NestedMultipartValidator.hasValidAnnotation(parameter) && validator != null) {
+                        @SuppressWarnings("unchecked")
+                        Set<ConstraintViolation<Object>> violations = validator.validate(result);
+                        if (!violations.isEmpty()) {
+                            BindException bindException = NestedMultipartValidator.toBindException(
+                                    violations, result, paramName);
+                            throw new WebExchangeBindException(parameter, bindException);
+                        }
+                    }
+
+                    return result;
                 });
     }
 
